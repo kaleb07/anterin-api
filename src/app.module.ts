@@ -33,6 +33,10 @@ import { CouriersModule } from '@/modules/couriers/couriers.module';
 import { PartnersModule } from '@/modules/partners/partners.module';
 import { PricingModule } from '@/modules/pricing/pricing.module';
 import { PromosModule } from '@/modules/promos/promos.module';
+import { LedgerModule } from '@/modules/ledger/ledger.module';
+import { TopupsModule } from '@/modules/topups/topups.module';
+import { WalletModule } from '@/modules/wallet/wallet.module';
+import { WithdrawalsModule } from '@/modules/withdrawals/withdrawals.module';
 import { SettingsModule } from '@/modules/settings/settings.module';
 import { ServiceAreasModule } from '@/modules/service-areas/service-areas.module';
 import { ShopsModule } from '@/modules/shops/shops.module';
@@ -82,6 +86,10 @@ import { HealthModule } from '@/health/health.module';
     PartnersModule,
     PromosModule,
     PricingModule,
+    LedgerModule,
+    TopupsModule,
+    WithdrawalsModule,
+    WalletModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },

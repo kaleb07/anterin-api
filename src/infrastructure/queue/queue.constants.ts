@@ -6,6 +6,8 @@ export const QueueName = {
   ASSETS: 'assets',
   /** Pembersihan draft pendaftaran mitra yang ditinggal. */
   PARTNERS: 'partners',
+  /** Kedaluwarsa top up 24 jam. */
+  TOPUPS: 'topups',
 } as const;
 
 /** Prioritas BullMQ: angka kecil = lebih dulu. */

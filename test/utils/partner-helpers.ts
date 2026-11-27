@@ -41,7 +41,7 @@ const phone = () => `0813${String(40000000 + ++phoneSeq + Math.floor(Math.random
 export async function fakeUpload(
   ctx: Ctx,
   sign: () => request.Test,
-  file: { format?: string; bytes?: number } = {},
+  file: { format?: string; bytes?: number; etag?: string } = {},
 ): Promise<string> {
   const sig = await sign().expect(201);
   ctx.cloudinary.upload(sig.body as { publicId: string; type: string }, file);

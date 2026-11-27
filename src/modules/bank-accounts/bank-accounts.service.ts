@@ -115,6 +115,26 @@ export class BankAccountsService implements OnModuleInit {
     return decryptAesGcm(this.cfg.encryptionKey, acc.accountNumberEnc);
   }
 
+  /** Dekripsi snapshot nomor rekening (penarikan) — HANYA untuk admin yang mentransfer. */
+  decryptAccountNumber(enc: string): string {
+    return decryptAesGcm(this.cfg.encryptionKey, enc);
+  }
+
+  /** Rekening tujuan penarikan: yang dipilih, atau rekening utama. 404 bila bukan milik user. */
+  async forWithdrawal(userId: string, id?: string): Promise<BankAccount> {
+    if (id) return this.getOrThrow(userId, id);
+    const primary = await this.prisma.bankAccount.findFirst({ where: { userId, isPrimary: true } });
+    if (!primary) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        'Data yang dikirim tidak valid.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'bankAccountId', messages: ['Tambahkan rekening penarikan terlebih dahulu.'] }],
+      );
+    }
+    return primary;
+  }
+
   private normalizeNumber(dto: CreateBankAccountDto): string {
     if (!E_WALLETS.has(dto.bank)) return dto.accountNumber;
     // E-wallet memakai nomor HP: simpan format lokal 08… agar konsisten.

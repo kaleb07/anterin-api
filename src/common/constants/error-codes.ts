@@ -80,6 +80,19 @@ export const ErrorCode = {
   PROMO_NOT_EDITABLE: 'PROMO_NOT_EDITABLE',
   /** 409 – promo sudah dipakai, tidak bisa dihapus. */
   PROMO_IN_USE: 'PROMO_IN_USE',
+
+  // ── Wallet & ledger (Fase 5) ──
+  /** 409 – saldo tersedia tidak cukup. */
+  INSUFFICIENT_BALANCE: 'INSUFFICIENT_BALANCE',
+  /** 409 – aksi top up tidak sesuai statusnya (mis. menyetujui yang sudah kedaluwarsa). */
+  TOPUP_INVALID_STATE: 'TOPUP_INVALID_STATE',
+  /** 409 – terlalu banyak top up yang masih terbuka. */
+  TOPUP_LIMIT: 'TOPUP_LIMIT',
+  WITHDRAWAL_INVALID_STATE: 'WITHDRAWAL_INVALID_STATE',
+  /** 400 – header Idempotency-Key wajib untuk operasi uang. */
+  IDEMPOTENCY_KEY_REQUIRED: 'IDEMPOTENCY_KEY_REQUIRED',
+  /** 409 – key sama dipakai untuk request berbeda / masih diproses. */
+  IDEMPOTENCY_CONFLICT: 'IDEMPOTENCY_CONFLICT',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

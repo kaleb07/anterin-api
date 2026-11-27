@@ -88,6 +88,12 @@ pnpm dev              # http://localhost:3000
 - **Harga & ongkir:** `POST /api/v1/pricing/quote` menghitung harga spesial, satu promo per pesanan, ongkir, dan total
   (integer rupiah). Ongkir makanan default Rp5.000 untuk 1 km pertama + Rp1.000/km (tabel `settings`). Tanpa
   `GOOGLE_MAPS_SERVER_KEY` (dev/test) jarak rute diestimasi dan ditandai `delivery.estimated: true`.
+- **Saldo & ledger:** saldo **hanya** berubah lewat jurnal double-entry (`LedgerService.post`). DB menolak `UPDATE`
+  saldo langsung, jurnal tak seimbang, serta edit/hapus jurnal (trigger + constraint). Top up manual: nominal + kode
+  unik 3 digit, kedaluwarsa 24 jam (BullMQ), admin setujui/tolak. Penarikan: saldo dipindah ke "ditahan" lalu admin
+  transfer (no. referensi) atau tolak (saldo kembali). Rekonsiliasi: `GET /api/v1/admin/ledger/reconciliation` (selisih harus 0).
+- **Idempotensi:** `POST /wallet/topups` & `POST /wallet/withdrawals` wajib header `Idempotency-Key` (8–100 karakter,
+  mis. UUID). Kirim ulang dengan key & isi sama → respons yang sama (header `Idempotent-Replayed: true`); isi berbeda → 409.
 - Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.
 
 ## Keamanan

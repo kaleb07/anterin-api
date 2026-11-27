@@ -21,8 +21,9 @@ export const PURPOSE_RULES: Record<UploadPurpose, PurposeRule> = {
     delivery: 'upload',
     formats: IMAGES,
   },
+  /** Top up hanya untuk pelanggan (11b). */
   TOPUP_PROOF: {
-    roles: [UserRole.CUSTOMER, UserRole.MERCHANT, UserRole.COURIER],
+    roles: [UserRole.CUSTOMER],
     delivery: 'authenticated',
     formats: IMAGES_AND_PDF,
   },
@@ -37,6 +38,8 @@ export const PURPOSE_RULES: Record<UploadPurpose, PurposeRule> = {
     formats: IMAGES,
   },
   PICKUP_PROOF: { roles: [UserRole.COURIER], delivery: 'authenticated', formats: IMAGES },
+  /** Bukti transfer penarikan dari admin (A04), dikirim ke mitra. */
+  TRANSFER_PROOF: { roles: [UserRole.ADMIN], delivery: 'authenticated', formats: IMAGES_AND_PDF },
 };
 
 /** `antarin/dev/private/partner_document/<ownerId>` */

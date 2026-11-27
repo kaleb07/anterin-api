@@ -28,6 +28,20 @@ export const SETTING_SCHEMAS = {
       courierCutPct: z.number().int().min(0).max(50),
     })
     .default({ merchantCommissionPct: 10, courierCutPct: 10 }),
+  /** Rekening tujuan top up (11c). Placeholder sampai rekening final ditentukan. */
+  'finance.adminBank': z
+    .object({ bankName: z.string().min(1).max(40), accountNumber: z.string().min(1).max(40), holderName: z.string().min(1).max(80) })
+    .default({ bankName: '[NAMA BANK]', accountNumber: '[NO. REKENING ADMIN]', holderName: '[NAMA PEMILIK REKENING]' }),
+  /** Batas top up & tarik (task: top up Rp20.000–Rp2.000.000, tarik min Rp50.000). */
+  'finance.limits': z
+    .object({
+      topupMin: rupiah,
+      topupMax: rupiah,
+      withdrawMin: rupiah,
+      withdrawMax: rupiah,
+      maxOpenTopups: z.number().int().min(1).max(10),
+    })
+    .default({ topupMin: 20_000, topupMax: 2_000_000, withdrawMin: 50_000, withdrawMax: 10_000_000, maxOpenTopups: 3 }),
 } as const;
 
 export type SettingKey = keyof typeof SETTING_SCHEMAS;

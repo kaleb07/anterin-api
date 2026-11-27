@@ -15,6 +15,8 @@ export interface CloudinaryResource {
   width?: number;
   height?: number;
   type: DeliveryType;
+  /** MD5 isi berkas — dipakai mendeteksi bukti transfer yang dipakai ulang. */
+  etag?: string;
 }
 
 /** Port ke Cloudinary Admin API (di-mock di test). */
@@ -45,6 +47,7 @@ export class CloudinaryHttpClient implements CloudinaryClient {
       width?: number;
       height?: number;
       type: DeliveryType;
+      etag?: string;
     };
     return {
       publicId: r.public_id,
@@ -54,6 +57,7 @@ export class CloudinaryHttpClient implements CloudinaryClient {
       width: r.width,
       height: r.height,
       type: r.type,
+      etag: r.etag,
     };
   }
 

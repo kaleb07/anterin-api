@@ -14,7 +14,7 @@ export class FakeCloudinary implements CloudinaryClient {
 
   upload(
     signature: { publicId: string; type: string },
-    file: { format?: string; bytes?: number } = {},
+    file: { format?: string; bytes?: number; etag?: string } = {},
   ): void {
     this.resources.set(signature.publicId, {
       publicId: signature.publicId,
@@ -24,6 +24,7 @@ export class FakeCloudinary implements CloudinaryClient {
       width: 1200,
       height: 800,
       type: signature.type as DeliveryType,
+      etag: file.etag ?? signature.publicId,
     });
   }
 

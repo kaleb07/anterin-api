@@ -81,6 +81,42 @@ export const DEFAULT_EMAIL_TEMPLATES = {
     ),
     variables: ['name', 'partnerLabel', 'fixes'],
   },
+  'wallet.topup_approved': {
+    subject: 'Top up {{code}} berhasil',
+    html: layout(
+      'Saldo sudah masuk',
+      `<p style="margin:0">Hai {{name}}, top up <b>{{code}}</b> sebesar <b>{{amount}}</b> sudah diverifikasi admin dan masuk ke saldo Antarin kamu.</p>`,
+    ),
+    variables: ['name', 'code', 'amount'],
+  },
+  'wallet.topup_rejected': {
+    subject: 'Top up {{code}} ditolak',
+    html: layout(
+      'Top up ditolak',
+      `<p style="margin:0 0 12px">Hai {{name}}, top up <b>{{code}}</b> sebesar <b>{{amount}}</b> tidak bisa kami setujui:</p>
+<p style="margin:0 0 12px;background:#FDECE8;border-radius:12px;padding:12px">{{reason}}</p>
+<p style="margin:0">Bila kamu sudah mentransfer, hubungi Pusat Bantuan dengan menyertakan kode top up.</p>`,
+    ),
+    variables: ['name', 'code', 'amount', 'reason'],
+  },
+  'wallet.withdrawal_completed': {
+    subject: 'Penarikan {{code}} sudah ditransfer',
+    html: layout(
+      'Penarikan selesai',
+      `<p style="margin:0">Hai {{name}}, penarikan <b>{{code}}</b> sebesar <b>{{amount}}</b> sudah ditransfer ke {{bank}}. No. referensi: <b>{{referenceNumber}}</b>.</p>`,
+    ),
+    variables: ['name', 'code', 'amount', 'bank', 'referenceNumber'],
+  },
+  'wallet.withdrawal_rejected': {
+    subject: 'Penarikan {{code}} ditolak',
+    html: layout(
+      'Penarikan ditolak',
+      `<p style="margin:0 0 12px">Hai {{name}}, penarikan <b>{{code}}</b> sebesar <b>{{amount}}</b> ke {{bank}} ditolak:</p>
+<p style="margin:0 0 12px;background:#FDECE8;border-radius:12px;padding:12px">{{reason}}</p>
+<p style="margin:0">Saldo sudah dikembalikan ke saldo tersedia.</p>`,
+    ),
+    variables: ['name', 'code', 'amount', 'bank', 'reason'],
+  },
 } satisfies Record<string, EmailTemplate>;
 
 export type EmailTemplateKey = keyof typeof DEFAULT_EMAIL_TEMPLATES;

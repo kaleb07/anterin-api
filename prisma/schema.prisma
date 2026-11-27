@@ -56,6 +56,9 @@ model User {
   uploads            UploadedAsset[]
   favoriteShops      FavoriteShop[]
   workAreas          CourierWorkArea[]
+  ledgerAccounts     LedgerAccount[]
+  topups             TopupRequest[]
+  withdrawals        Withdrawal[]
 
   @@index([role, status])
   @@map("users")
@@ -195,7 +198,8 @@ model BankAccount {
   createdAt          DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  withdrawals Withdrawal[]
 
   @@unique([userId, bank, accountNumberHash])
   @@map("bank_accounts")
@@ -232,6 +236,8 @@ enum UploadPurpose {
   PARTNER_DOCUMENT
   REPORT_PHOTO
   PICKUP_PROOF
+  /// Bukti transfer penarikan oleh admin (A04).
+  TRANSFER_PROOF
 }
 
 enum UploadStatus {
@@ -261,6 +267,8 @@ model UploadedAsset {
   applicationItem ApplicationItem?
   shopBanner      Shop?            @relation("ShopBanner")
   menuItem        MenuItem?        @relation("MenuPhoto")
+  topupProof      TopupRequest?    @relation("TopupProof")
+  withdrawalProof Withdrawal?      @relation("WithdrawalProof")
 
   @@index([status, createdAt])
   @@map("uploaded_assets")
@@ -636,4 +644,170 @@ model Setting {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   @@map("settings")
+}
+
+// ───────────────────────────── Wallet & ledger (Fase 5) ─────────────────────────────
+
+/// Bagan akun. ADMIN_BANK = aset (bertambah saat debit); lainnya kewajiban/pendapatan
+/// (bertambah saat kredit). Saldo HANYA berubah lewat trigger journal_lines (lihat migrasi).
+enum LedgerAccountType {
+  /// Saldo pengguna yang bisa dipakai/ditarik.
+  USER_AVAILABLE
+  /// Saldo pengguna yang ditahan (penarikan diproses, pesanan berjalan).
+  USER_HELD
+  /// Rekening bank admin (uang riil yang dipegang platform).
+  ADMIN_BANK
+  /// Pendapatan komisi platform.
+  COMMISSION
+  /// Dana pesanan yang ditahan sistem (dipakai Fase 6).
+  ESCROW
+}
+
+model LedgerAccount {
+  id        String            @id @default(cuid())
+  type      LedgerAccountType
+  /// null untuk akun sistem (ADMIN_BANK, COMMISSION, ESCROW).
+  userId    String?           @map("user_id")
+  /// Cache saldo (integer rupiah, sisi normal akun) — diperbarui trigger, tidak oleh aplikasi.
+  balance   Int               @default(0)
+  createdAt DateTime          @default(now()) @map("created_at")
+
+  user  User?         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  lines JournalLine[]
+
+  @@unique([userId, type])
+  @@map("ledger_accounts")
+}
+
+enum JournalType {
+  TOPUP_APPROVED
+  WITHDRAWAL_REQUESTED
+  WITHDRAWAL_COMPLETED
+  WITHDRAWAL_REJECTED
+  /// Penyesuaian manual admin (Fase 10).
+  ADJUSTMENT
+}
+
+/// Satu kejadian keuangan; baris-barisnya wajib seimbang (debit = kredit). Append-only.
+model JournalEntry {
+  id             String      @id @default(cuid())
+  type           JournalType
+  /// Unik — operasi yang sama tidak pernah tercatat dua kali.
+  idempotencyKey String      @unique @map("idempotency_key")
+  /// Mis. "topup" / "withdrawal" / "order".
+  referenceType  String?     @map("reference_type")
+  referenceId    String?     @map("reference_id")
+  /// Kode yang tampil di UI: TU-…, WD-…, ANT-….
+  referenceCode  String?     @map("reference_code")
+  description    String
+  createdById    String?     @map("created_by_id")
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  lines JournalLine[]
+
+  @@index([referenceType, referenceId])
+  @@index([type, createdAt])
+  @@index([createdAt])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id        String   @id @default(cuid())
+  entryId   String   @map("entry_id")
+  accountId String   @map("account_id")
+  debit     Int      @default(0)
+  credit    Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  entry   JournalEntry  @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  account LedgerAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, createdAt])
+  @@index([entryId])
+  @@map("journal_lines")
+}
+
+enum TopupStatus {
+  /// Menunggu pelanggan transfer (maks 24 jam).
+  AWAITING_TRANSFER
+  /// Bukti terkirim, menunggu verifikasi admin.
+  AWAITING_REVIEW
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+model TopupRequest {
+  id               String      @id @default(cuid())
+  /// TU-YYMM####
+  code             String      @unique
+  userId           String      @map("user_id")
+  /// Nominal yang dipilih (rupiah).
+  amount           Int
+  /// Kode unik 3 digit (1–999), ikut masuk ke saldo.
+  uniqueCode       Int         @map("unique_code")
+  /// amount + uniqueCode — yang harus ditransfer.
+  totalAmount      Int         @map("total_amount")
+  status           TopupStatus @default(AWAITING_TRANSFER)
+  expiresAt        DateTime    @map("expires_at")
+  proofAssetId     String?     @unique @map("proof_asset_id")
+  /// Sidik berkas bukti (deteksi bukti dipakai ulang).
+  proofEtag        String?     @map("proof_etag")
+  senderName       String?     @map("sender_name")
+  senderBank       String?     @map("sender_bank")
+  proofSubmittedAt DateTime?   @map("proof_submitted_at")
+  reviewedById     String?     @map("reviewed_by_id")
+  reviewedAt       DateTime?   @map("reviewed_at")
+  rejectReason     String?     @map("reject_reason")
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  proof UploadedAsset? @relation("TopupProof", fields: [proofAssetId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([proofEtag])
+  @@map("topup_requests")
+}
+
+enum WithdrawalStatus {
+  /// Saldo sudah dipindah ke HELD; menunggu admin transfer (≤ 1×24 jam).
+  REQUESTED
+  COMPLETED
+  REJECTED
+}
+
+model Withdrawal {
+  id                 String           @id @default(cuid())
+  /// WD-YYMM####
+  code               String           @unique
+  userId             String           @map("user_id")
+  amount             Int
+  fee                Int              @default(0)
+  bankAccountId      String?          @map("bank_account_id")
+  /// Snapshot rekening saat diajukan (rekening bisa dihapus/diubah sesudahnya).
+  bank               BankCode
+  accountNumberEnc   String           @map("account_number_enc")
+  accountNumberLast4 String           @map("account_number_last4")
+  holderName         String           @map("holder_name")
+  status             WithdrawalStatus @default(REQUESTED)
+  /// Batas proses (dibuat + 24 jam).
+  dueAt              DateTime         @map("due_at")
+  referenceNumber    String?          @map("reference_number")
+  proofAssetId       String?          @unique @map("proof_asset_id")
+  rejectReason       String?          @map("reject_reason")
+  processedById      String?          @map("processed_by_id")
+  processedAt        DateTime?        @map("processed_at")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  user        User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  bankAccount BankAccount?   @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  proof       UploadedAsset? @relation("WithdrawalProof", fields: [proofAssetId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@map("withdrawals")
 }
