@@ -1,0 +1,15 @@
+// Antarin – skema database (PostgreSQL 16 + PostGIS)
+// Uang selalu integer rupiah. Kolom spasial: Unsupported("geometry(...)") + raw SQL.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/infrastructure/prisma/generated"
+  moduleFormat = "cjs"
+  runtime      = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Model ditambahkan mulai Fase 2 (User, RefreshToken, ...).

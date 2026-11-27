@@ -1,0 +1,20 @@
+# Layanan pendukung untuk pengembangan LOKAL — hanya Redis (port di-bind ke 127.0.0.1).
+# Database di Neon (branch `dev`), gambar di Cloudinary, email via Brevo — lihat task.md 0b/0c.
+name: anterin
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  redisdata:

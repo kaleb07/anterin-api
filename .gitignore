@@ -1,0 +1,25 @@
+# deps & build
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# env – jangan pernah commit secret
+.env
+.env.*
+!.env.example
+
+# prisma client hasil generate
+src/infrastructure/prisma/generated/
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# logs
+*.log
+
+docs/

@@ -1,0 +1,94 @@
+# Antarin API
+
+Backend NestJS 11 untuk Antarin: pesan antar makanan & kirim barang (pelanggan, merchant, kurir, admin).
+Rencana kerja lengkap ada di [task.md](task.md).
+
+## Prasyarat
+
+- Node.js ≥ 22
+- pnpm 10 (`corepack enable`, versi dikunci lewat `packageManager` di `package.json`)
+- Docker Desktop (Redis lokal & Redis untuk test e2e)
+- Project **Neon** dengan branch `main` & `dev` (database dipakai langsung sejak development, tidak ada Postgres lokal)
+
+## Menyiapkan Neon (sekali)
+
+1. Buat project di Neon (region Singapore), lalu buat branch `dev` dari `main`.
+2. Di Console buat role `migrator`. Login sebagai `migrator` di SQL Editor dan jalankan
+   [prisma/sql/neon-roles.sql](prisma/sql/neon-roles.sql) di branch `main` (branch turunan ikut mewarisi);
+   set sandi `app_dev` & `analyst` secara manual.
+3. Ambil connection string branch `dev` (Console → Connect):
+   - `DATABASE_URL` = **pooled** (host `-pooler`), role `app_dev`, `sslmode=require`
+   - `DIRECT_URL` = **unpooled**, role `migrator`, `sslmode=require`
+4. Untuk CI: secret `NEON_API_KEY`, `NEON_MAIN_DIRECT_URL` dan variable `NEON_PROJECT_ID` di GitHub.
+
+Connection string hanya disimpan di `.env` lokal & secret CI/deploy. Jika bocor: reset password role di Neon, lalu ganti env.
+
+## Menyiapkan Cloudinary & Brevo (sekali)
+
+- **Cloudinary** (gambar & dokumen): isi `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+  (secret hanya di backend). Matikan unsigned upload; upload preset **Signed** per purpose, format JPG/PNG/WebP/PDF,
+  maks 5 MB. Folder dipisah `antarin/dev` / `antarin/prod` (`CLOUDINARY_FOLDER_ENV`). Pasang notifikasi pemakaian.
+- **Brevo** (email transaksional): isi `BREVO_API_KEY` + `BREVO_SENDER_EMAIL` (sender terverifikasi) dan
+  `MAIL_DEV_ALLOWLIST` (di luar production email hanya dikirim ke alamat ini). `BREVO_WEBHOOK_SECRET` dibuat
+  otomatis oleh `pnpm setup:env`.
+- Selama kredensial dikosongkan di dev, integrasi tersebut nonaktif (app tetap jalan). Di production semuanya wajib.
+
+## Menjalankan secara lokal
+
+```bash
+pnpm install          # sekaligus generate Prisma Client
+pnpm setup:env        # buat .env dari .env.example + secret acak (tidak menimpa .env yang ada)
+                      # lalu isi DATABASE_URL & DIRECT_URL (Neon branch dev) di .env
+docker compose up -d  # redis
+pnpm db:deploy        # terapkan migrasi ke branch dev (pakai DIRECT_URL)
+pnpm dev              # http://localhost:3000
+```
+
+| Layanan                       | URL lokal                                       |
+| ----------------------------- | ----------------------------------------------- |
+| API                           | http://localhost:3000/api/v1                    |
+| Health (Neon, PostGIS, Redis) | http://localhost:3000/health                    |
+| Swagger (non-prod)            | http://localhost:3000/docs · JSON: `/docs/json` |
+
+### Test e2e & data
+
+- Database **selalu Neon**, tidak ada Postgres lokal: app & migrasi ke branch `dev`; env menolak
+  host lokal, koneksi tanpa `sslmode=require`, `DATABASE_URL` yang tidak pooled, dan `DIRECT_URL` yang pooled.
+- `pnpm test:e2e` **tidak pernah** memakai branch `dev` (ada pengaman yang membandingkan host endpoint).
+  E2E selalu di branch Neon sementara `ci-*` yang dibuat dari `dev`:
+  - CI: dibuat oleh `pnpm neon:branch create ci-<run-id>`, dikirim via `E2E_DATABASE_URL`/`E2E_DIRECT_URL`, dihapus setelah selesai.
+  - Lokal: isi `NEON_API_KEY` + `NEON_PROJECT_ID` di `.env`; test membuat `ci-local-*` lalu menghapusnya.
+  - Redis untuk e2e memakai Testcontainers (butuh Docker).
+- Migrasi ke branch `main` hanya dijalankan oleh CI setelah test lolos.
+
+## Skrip
+
+| Perintah                                             | Fungsi                                             |
+| ---------------------------------------------------- | -------------------------------------------------- |
+| `pnpm dev`                                           | Server dengan watch mode                           |
+| `pnpm build` / `pnpm start`                          | Build ke `dist/` & jalankan                        |
+| `pnpm lint` · `pnpm typecheck` · `pnpm format:check` | Pemeriksaan kode                                   |
+| `pnpm test`                                          | Unit test (`src/**/*.spec.ts`)                     |
+| `pnpm test:e2e`                                      | E2E di branch Neon `ci-*` (+ Redis Testcontainers) |
+| `pnpm db:migrate`                                    | Buat migrasi baru dari perubahan `schema.prisma`   |
+| `pnpm db:deploy` · `pnpm db:seed`                    | Terapkan migrasi · isi data contoh                 |
+
+## Konvensi API
+
+- Prefix `/api/v1` (kecuali `/health`). Admin di `/api/v1/admin/*`.
+- Semua error: `{ "code": "STRING_STABIL", "message": "Pesan untuk pengguna", "details": null | ... }`.
+  Kode error ada di `src/common/constants/error-codes.ts`. Error validasi → `VALIDATION_ERROR` dengan
+  `details: [{ field, messages }]`.
+- Setiap respons membawa header `x-request-id` (dipakai juga di log) — sertakan saat melapor bug.
+- Daftar ber-pagination: `?page=1&limit=20` → `{ items, meta: { page, limit, total, totalPages } }`.
+- Uang selalu integer rupiah.
+
+## Keamanan
+
+- Semua secret hanya di env; env divalidasi saat boot (`src/config/env.schema.ts`) dan aplikasi menolak start bila tidak valid.
+- Log (pino) menyensor sandi, OTP, PIN, token, header `Authorization`/`Cookie`, nomor rekening, dan query `token`/`otp`/`pin` di URL — ada test-nya (`src/config/__tests__/logger.config.spec.ts`).
+- `helmet`, CORS whitelist (`CORS_ORIGINS`), rate limit global 60/menit/IP (Redis), body JSON maks 100 KB, field asing di body ditolak.
+
+## Struktur
+
+Lihat bagian 2 di [task.md](task.md). Ringkas: `src/config` (env tervalidasi), `src/common` (filter, pipe, interceptor, DTO bersama), `src/infrastructure` (Prisma, Redis, …), `src/modules/<domain>` (satu module per domain), `test/e2e`.
