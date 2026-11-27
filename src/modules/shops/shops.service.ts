@@ -154,6 +154,21 @@ export class ShopsService {
     };
   }
 
+  /** Data jemput untuk pesanan (Fase 6): pemilik (penerima hasil), nama, alamat, titik. */
+  async pickupInfo(shopId: string): Promise<{
+    ownerId: string;
+    name: string;
+    address: string;
+    location: { lat: number; lng: number };
+  }> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      select: { ownerId: true, name: true, address: true },
+    });
+    if (!shop) throw new NotFoundException();
+    return { ...shop, location: await this.repo.location(shopId) };
+  }
+
   // ───────────── Merchant (M10) ─────────────
 
   async getOwnedShopId(ownerId: string): Promise<string> {

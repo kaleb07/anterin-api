@@ -44,5 +44,6 @@ import { RegistrationTokenService } from './registration-token.service';
     RegistrationTokenGuard,
     PartnersProcessor,
   ],
+  exports: [PartnerApplicationsService],
 })
 export class PartnersModule {}

@@ -92,7 +92,11 @@ pnpm dev              # http://localhost:3000
   saldo langsung, jurnal tak seimbang, serta edit/hapus jurnal (trigger + constraint). Top up manual: nominal + kode
   unik 3 digit, kedaluwarsa 24 jam (BullMQ), admin setujui/tolak. Penarikan: saldo dipindah ke "ditahan" lalu admin
   transfer (no. referensi) atau tolak (saldo kembali). Rekonsiliasi: `GET /api/v1/admin/ledger/reconciliation` (selisih harus 0).
-- **Idempotensi:** `POST /wallet/topups` & `POST /wallet/withdrawals` wajib header `Idempotency-Key` (8–100 karakter,
+- **Pesanan makanan:** `POST /api/v1/orders` menghitung ulang harga (sama dengan quote) dan menahan saldo pelanggan;
+  kirim `expectedTotal` (total di layar konfirmasi) — beda → 409 `ORDER_PRICE_CHANGED`. Status mengikuti state machine di
+  `src/modules/orders/order-state-machine.ts`; aksi tidak sesuai status → 409. Warung punya 5 menit untuk menerima (lalu
+  batal otomatis, BullMQ). Batal/tolak → saldo kembali penuh; selesai → saldo dibagi ke warung, kurir, dan komisi lewat ledger.
+- **Idempotensi:** `POST /wallet/topups`, `POST /wallet/withdrawals` & `POST /orders` wajib header `Idempotency-Key` (8–100 karakter,
   mis. UUID). Kirim ulang dengan key & isi sama → respons yang sama (header `Idempotent-Replayed: true`); isi berbeda → 409.
 - Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.
 

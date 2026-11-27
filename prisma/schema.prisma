@@ -59,6 +59,8 @@ model User {
   ledgerAccounts     LedgerAccount[]
   topups             TopupRequest[]
   withdrawals        Withdrawal[]
+  orders             Order[]             @relation("CustomerOrders")
+  courierOrders      Order[]             @relation("CourierOrders")
 
   @@index([role, status])
   @@map("users")
@@ -422,6 +424,7 @@ model Shop {
   menuItems      MenuItem[]
   favoritedBy    FavoriteShop[]
   promos         Promo[]
+  orders         Order[]
 
   @@index([location], map: "shops_location_gist", type: Gist)
   @@index([name(ops: raw("gin_trgm_ops"))], map: "shops_name_trgm", type: Gin)
@@ -490,6 +493,7 @@ model MenuItem {
   category   MenuCategory   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   photo      UploadedAsset? @relation("MenuPhoto", fields: [photoAssetId], references: [id], onDelete: SetNull)
   promoItems PromoItem[]
+  orderItems OrderItem[]
 
   @@index([shopId, deletedAt])
   @@index([name(ops: raw("gin_trgm_ops"))], map: "menu_items_name_trgm", type: Gin)
@@ -631,6 +635,7 @@ model PromoRedemption {
   promo Promo @relation(fields: [promoId], references: [id], onDelete: Restrict)
 
   @@index([promoId, userId, createdAt])
+  @@index([orderId])
   @@map("promo_redemptions")
 }
 
@@ -684,6 +689,12 @@ enum JournalType {
   WITHDRAWAL_REQUESTED
   WITHDRAWAL_COMPLETED
   WITHDRAWAL_REJECTED
+  /// Checkout: saldo pelanggan TERSEDIA → DITAHAN.
+  ORDER_HOLD
+  /// Pesanan batal/ditolak: DITAHAN → TERSEDIA (refund penuh).
+  ORDER_REFUND
+  /// DELIVERED: DITAHAN pelanggan → warung, kurir, komisi platform.
+  ORDER_SETTLED
   /// Penyesuaian manual admin (Fase 10).
   ADJUSTMENT
 }
@@ -810,4 +821,144 @@ model Withdrawal {
   @@index([userId, createdAt])
   @@index([status, createdAt])
   @@map("withdrawals")
+}
+
+// ───────────────────────────── Pesanan makanan (Fase 6) ─────────────────────────────
+
+/// Tabel transisi ada di `src/modules/orders/order-state-machine.ts`.
+enum OrderStatus {
+  PENDING_MERCHANT
+  ACCEPTED
+  COOKING
+  READY
+  PICKED_UP
+  DELIVERED
+  REJECTED
+  AUTO_CANCELLED
+  CANCELLED_BY_CUSTOMER
+}
+
+enum OrderCancelReason {
+  WRONG_MENU
+  WRONG_ADDRESS
+  CHANGE_SHOP
+  OTHER
+}
+
+model Order {
+  id         String      @id @default(cuid())
+  /// "ANT-2392" — dipakai pelanggan, warung & kurir untuk mencocokkan pesanan.
+  code       String      @unique
+  customerId String      @map("customer_id")
+  shopId     String      @map("shop_id")
+  courierId  String?     @map("courier_id")
+  status     OrderStatus @default(PENDING_MERCHANT)
+
+  // Snapshot saat checkout (tidak berubah walau warung/alamat diubah).
+  shopName        String  @map("shop_name")
+  deliveryLabel   String? @map("delivery_label")
+  deliveryAddress String  @map("delivery_address")
+  deliveryDetail  String? @map("delivery_detail")
+  receiverName    String  @map("receiver_name")
+  receiverPhone   String  @map("receiver_phone")
+  deliveryLat     Float   @map("delivery_lat")
+  deliveryLng     Float   @map("delivery_lng")
+  /// "Catatan untuk kurir" (04b) — termasuk patokan alamat.
+  courierNote     String? @map("courier_note")
+  /// "Catatan pesanan" untuk warung (M01).
+  shopNote        String? @map("shop_note")
+
+  // Uang (integer rupiah), dihitung ulang server saat checkout.
+  originalSubtotal Int     @map("original_subtotal")
+  /// Setelah harga spesial.
+  subtotal         Int
+  itemDiscount     Int     @default(0) @map("item_discount")
+  deliveryFee      Int     @map("delivery_fee")
+  deliveryDiscount Int     @default(0) @map("delivery_discount")
+  total            Int
+  promoId          String? @map("promo_id")
+  promoTitle       String? @map("promo_title")
+  distanceMeters   Int     @map("distance_meters")
+  travelMinutes    Int     @map("travel_minutes")
+
+  // Pembagian hasil (dibekukan saat checkout; dibayarkan saat DELIVERED).
+  commissionPct   Int @map("commission_pct")
+  courierCutPct   Int @map("courier_cut_pct")
+  merchantEarning Int @map("merchant_earning")
+  courierEarning  Int @map("courier_earning")
+  /// Bagian platform = total − merchant − kurir (bisa negatif bila potongan ongkir platform > komisi).
+  platformEarning Int @map("platform_earning")
+
+  /// "Siap dalam" (M01) saat warung menerima.
+  prepMinutes      Int?     @map("prep_minutes")
+  /// Batas warung merespons (5 menit) → AUTO_CANCELLED.
+  merchantDeadline DateTime @map("merchant_deadline")
+
+  cancelReason  OrderCancelReason? @map("cancel_reason")
+  /// Alasan bebas (Lainnya) / alasan tolak warung.
+  cancelNote    String?            @map("cancel_note")
+  /// Warung sudah melihat banner pembatalan (M01).
+  merchantAckAt DateTime?          @map("merchant_ack_at")
+
+  acceptedAt        DateTime? @map("accepted_at")
+  cookingAt         DateTime? @map("cooking_at")
+  readyAt           DateTime? @map("ready_at")
+  courierAssignedAt DateTime? @map("courier_assigned_at")
+  pickedUpAt        DateTime? @map("picked_up_at")
+  deliveredAt       DateTime? @map("delivered_at")
+  cancelledAt       DateTime? @map("cancelled_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  customer User         @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
+  courier  User?        @relation("CourierOrders", fields: [courierId], references: [id], onDelete: Restrict)
+  shop     Shop         @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  items    OrderItem[]
+  events   OrderEvent[]
+
+  @@index([customerId, createdAt])
+  @@index([shopId, status, createdAt])
+  @@index([courierId, status])
+  @@index([status, merchantDeadline])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                 String  @id @default(cuid())
+  orderId            String  @map("order_id")
+  menuItemId         String  @map("menu_item_id")
+  name               String
+  qty                Int
+  /// Harga normal saat checkout.
+  unitPrice          Int     @map("unit_price")
+  /// Setelah harga spesial.
+  effectiveUnitPrice Int     @map("effective_unit_price")
+  specialPromoId     String? @map("special_promo_id")
+  lineTotal          Int     @map("line_total")
+  note               String?
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+/// Jejak status (timeline 05c/06c + audit). Append-only.
+model OrderEvent {
+  id         String       @id @default(cuid())
+  orderId    String       @map("order_id")
+  /// null = pesanan dibuat.
+  fromStatus OrderStatus? @map("from_status")
+  toStatus   OrderStatus  @map("to_status")
+  /// null = sistem (mis. batal otomatis).
+  actorId    String?      @map("actor_id")
+  actorRole  String       @map("actor_role")
+  note       String?
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_events")
 }

@@ -35,7 +35,7 @@ export const JOURNAL_GROUPS: Record<
 > = {
   TOPUP: ['TOPUP_APPROVED'],
   WITHDRAWAL: ['WITHDRAWAL_REQUESTED', 'WITHDRAWAL_COMPLETED', 'WITHDRAWAL_REJECTED'],
-  ORDER: [], // diisi Fase 6
+  ORDER: ['ORDER_HOLD', 'ORDER_REFUND', 'ORDER_SETTLED'],
   ADJUSTMENT: ['ADJUSTMENT'],
 };
 
@@ -54,6 +54,9 @@ function entryWhere(f: EntryFilter): Prisma.JournalEntryWhereInput {
   };
 }
 
+/** Jurnal yang memindahkan saldo tersedia → ditahan (statusnya mengikuti penarikan/pesanan). */
+export const HOLD_TYPES: JournalType[] = ['WITHDRAWAL_REQUESTED', 'ORDER_HOLD'];
+
 /** Bacaan ledger (riwayat saldo, rekonsiliasi A08, daftar jurnal). Tidak pernah menulis. */
 @Injectable()
 export class LedgerQueryService {
@@ -65,8 +68,8 @@ export class LedgerQueryService {
     opts: {
       direction?: 'IN' | 'OUT';
       since?: Date;
-      /** Penarikan yang masih DITAHAN: tampilkan hanya itu ('only') atau selain itu ('exclude'). */
-      held?: { withdrawalIds: string[]; mode: 'only' | 'exclude' };
+      /** Entri penahanan (tarik saldo/pesanan) yang masih DITAHAN: hanya itu ('only') atau selain itu ('exclude'). */
+      held?: { referenceIds: string[]; mode: 'only' | 'exclude' };
       skip: number;
       take: number;
     },
@@ -77,14 +80,11 @@ export class LedgerQueryService {
       ...(opts.direction === 'OUT' && { debit: { gt: 0 } }),
       ...(opts.since && { createdAt: { gte: opts.since } }),
       ...(opts.held?.mode === 'only' && {
-        entry: { type: 'WITHDRAWAL_REQUESTED', referenceId: { in: opts.held.withdrawalIds } },
+        entry: { type: { in: HOLD_TYPES }, referenceId: { in: opts.held.referenceIds } },
       }),
       ...(opts.held?.mode === 'exclude' && {
         entry: {
-          OR: [
-            { type: { not: 'WITHDRAWAL_REQUESTED' } },
-            { referenceId: { notIn: opts.held.withdrawalIds } },
-          ],
+          OR: [{ type: { notIn: HOLD_TYPES } }, { referenceId: { notIn: opts.held.referenceIds } }],
         },
       }),
     };

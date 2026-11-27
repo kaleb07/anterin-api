@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { OrdersModule } from '@/modules/orders/orders.module';
 import { TopupsModule } from '@/modules/topups/topups.module';
 import { UsersModule } from '@/modules/users/users.module';
 import { WithdrawalsModule } from '@/modules/withdrawals/withdrawals.module';
@@ -7,7 +8,7 @@ import { AdminLedgerController, WalletController } from './wallet.controller';
 import { WalletService } from './wallet.service';
 
 @Module({
-  imports: [TopupsModule, WithdrawalsModule, UsersModule],
+  imports: [TopupsModule, WithdrawalsModule, UsersModule, OrdersModule],
   controllers: [WalletController, AdminLedgerController],
   providers: [WalletService, AdminLedgerService],
 })

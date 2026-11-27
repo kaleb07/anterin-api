@@ -1,0 +1,364 @@
+import { Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
+import { type Paginated, paginate } from '@/common/dto/pagination.dto';
+import { wibParts } from '@/common/utils/wib';
+import { PrismaService } from '@/infrastructure/prisma/prisma.service';
+import type { Order, OrderItem, Prisma } from '@/infrastructure/prisma/generated/client';
+import type { OrderStatus } from '@/infrastructure/prisma/generated/enums';
+import { PartnerApplicationsService } from '@/modules/partners/partner-applications.service';
+import { ShopsService } from '@/modules/shops/shops.service';
+import { AccountDeletionRegistry } from '@/modules/users/account-deletion.registry';
+import { UsersService } from '@/modules/users/users.service';
+import type {
+  COURIER_TABS,
+  CUSTOMER_TABS,
+  CourierOrderResponse,
+  MERCHANT_TABS,
+  MerchantOrderResponse,
+  MerchantOrdersOverview,
+  OrderCourierResponse,
+  OrderDeliveryResponse,
+  OrderResponse,
+} from './dto/order.dto';
+import { baseResponse, estimateArrival, shortName, timeline } from './order-presenter';
+import { ACTIVE_STATUSES, CANCELLED_STATUSES, canCustomerCancel } from './order-state-machine';
+import type { ActorRef } from './orders.service';
+
+type OrderWithItems = Order & { items: OrderItem[] };
+const withItems = { items: { orderBy: { id: 'asc' } } } satisfies Prisma.OrderInclude;
+
+const CUSTOMER_TAB: Record<(typeof CUSTOMER_TABS)[number], OrderStatus[]> = {
+  ACTIVE: [...ACTIVE_STATUSES],
+  DONE: ['DELIVERED'],
+  CANCELLED: [...CANCELLED_STATUSES],
+};
+const MERCHANT_TAB: Record<(typeof MERCHANT_TABS)[number], OrderStatus[]> = {
+  NEW: ['PENDING_MERCHANT'],
+  IN_PROGRESS: ['ACCEPTED', 'COOKING'],
+  READY: ['READY'],
+  DONE: ['PICKED_UP', 'DELIVERED'],
+  CANCELLED: [...CANCELLED_STATUSES],
+};
+const COURIER_TAB: Record<(typeof COURIER_TABS)[number], OrderStatus[]> = {
+  ACTIVE: ['ACCEPTED', 'COOKING', 'READY', 'PICKED_UP'],
+  DONE: ['DELIVERED'],
+};
+
+/** Bacaan pesanan per peran + ruang lingkup (scope) yang dipakai controller untuk anti-IDOR. */
+@Injectable()
+export class OrdersQueryService implements OnModuleInit {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly shops: ShopsService,
+    private readonly users: UsersService,
+    private readonly partners: PartnerApplicationsService,
+    private readonly deletion: AccountDeletionRegistry,
+  ) {}
+
+  onModuleInit(): void {
+    // 12j: tidak bisa hapus akun selama ada pesanan berjalan (sebagai pelanggan, warung, atau kurir).
+    this.deletion.registerCheck('orders', async (userId) => {
+      const shopId = await this.shops.getOwnedShopId(userId).catch(() => null);
+      const active = await this.prisma.order.count({
+        where: {
+          status: { in: [...ACTIVE_STATUSES] },
+          OR: [{ customerId: userId }, { courierId: userId }, ...(shopId ? [{ shopId }] : [])],
+        },
+      });
+      return active > 0 ? 'Masih ada pesanan yang berjalan.' : null;
+    });
+  }
+
+  // ───────────── Scope (siapa boleh melihat apa) ─────────────
+
+  customer(userId: string): ActorRef {
+    return { role: 'CUSTOMER', userId, scope: { customerId: userId } };
+  }
+
+  async merchant(ownerId: string): Promise<ActorRef> {
+    return {
+      role: 'MERCHANT',
+      userId: ownerId,
+      scope: { shopId: await this.shops.getOwnedShopId(ownerId) },
+    };
+  }
+
+  courier(userId: string): ActorRef {
+    return { role: 'COURIER', userId, scope: { courierId: userId } };
+  }
+
+  // ───────────── Pelanggan ─────────────
+
+  async listForCustomer(
+    userId: string,
+    q: { tab?: (typeof CUSTOMER_TABS)[number]; page: number; limit: number; skip: number },
+  ): Promise<Paginated<OrderResponse>> {
+    const where: Prisma.OrderWhereInput = {
+      customerId: userId,
+      ...(q.tab && { status: { in: CUSTOMER_TAB[q.tab] } }),
+    };
+    const [rows, total] = await this.page(where, q);
+    return paginate(await this.toCustomer(rows), total, q);
+  }
+
+  async getForCustomer(userId: string, id: string): Promise<OrderResponse> {
+    return (await this.toCustomer([await this.getScoped(this.customer(userId), id)]))[0];
+  }
+
+  async toCustomer(rows: OrderWithItems[]): Promise<OrderResponse[]> {
+    const couriers = await this.couriers(rows);
+    const now = new Date();
+    return rows.map((o) => ({
+      ...baseResponse(o, 'CUSTOMER'),
+      shop: { id: o.shopId, name: o.shopName },
+      delivery: delivery(o),
+      payment: {
+        originalSubtotal: o.originalSubtotal,
+        subtotal: o.subtotal,
+        itemDiscount: o.itemDiscount,
+        promoTitle: o.promoTitle,
+        deliveryFee: o.deliveryFee,
+        deliveryDiscount: o.deliveryDiscount,
+        total: o.total,
+        method: 'BALANCE' as const,
+      },
+      courier: o.courierId ? (couriers.get(o.courierId) ?? null) : null,
+      canCancel: canCustomerCancel(o.status),
+      merchantDeadline: o.merchantDeadline,
+      eta: estimateArrival(o, now),
+      timeline: timeline(o),
+    }));
+  }
+
+  // ───────────── Warung ─────────────
+
+  async listForMerchant(
+    ownerId: string,
+    q: { tab: (typeof MERCHANT_TABS)[number]; page: number; limit: number; skip: number },
+  ): Promise<Paginated<MerchantOrderResponse>> {
+    const actor = await this.merchant(ownerId);
+    const where: Prisma.OrderWhereInput = {
+      AND: [actor.scope, { status: { in: MERCHANT_TAB[q.tab] } }],
+    };
+    // Baru/diproses: paling lama dulu (antrean); riwayat: terbaru dulu.
+    const oldestFirst = q.tab === 'NEW' || q.tab === 'IN_PROGRESS' || q.tab === 'READY';
+    const [rows, total] = await this.page(where, q, oldestFirst ? 'asc' : 'desc');
+    return paginate(await this.toMerchant(rows), total, q);
+  }
+
+  async getForMerchant(ownerId: string, id: string): Promise<MerchantOrderResponse> {
+    return (await this.toMerchant([await this.getScoped(await this.merchant(ownerId), id)]))[0];
+  }
+
+  async overviewForMerchant(
+    ownerId: string,
+    now: Date = new Date(),
+  ): Promise<MerchantOrdersOverview> {
+    const { scope } = await this.merchant(ownerId);
+    const count = (statuses: OrderStatus[]) =>
+      this.prisma.order.count({ where: { AND: [scope, { status: { in: statuses } }] } });
+    const startOfDay = new Date(wibParts(now).midnightMs);
+    const [newCount, inProgress, ready, incoming, cancelled, today] = await Promise.all([
+      count(MERCHANT_TAB.NEW),
+      count(MERCHANT_TAB.IN_PROGRESS),
+      count(MERCHANT_TAB.READY),
+      this.prisma.order.findMany({
+        where: { AND: [scope, { status: 'PENDING_MERCHANT' }] },
+        include: withItems,
+        orderBy: { createdAt: 'asc' },
+        take: 10,
+      }),
+      this.prisma.order.findMany({
+        where: {
+          AND: [
+            scope,
+            {
+              status: 'CANCELLED_BY_CUSTOMER',
+              merchantAckAt: null,
+              cancelledAt: { gte: new Date(now.getTime() - 24 * 3600_000) },
+            },
+          ],
+        },
+        include: withItems,
+        orderBy: { cancelledAt: 'desc' },
+        take: 10,
+      }),
+      this.prisma.order.aggregate({
+        where: { AND: [scope, { status: 'DELIVERED', deliveredAt: { gte: startOfDay } }] },
+        _sum: { subtotal: true, itemDiscount: true },
+        _count: true,
+      }),
+    ]);
+    return {
+      counts: { new: newCount, inProgress, ready },
+      incoming: await this.toMerchant(incoming),
+      cancelledByCustomer: await this.toMerchant(cancelled),
+      today: {
+        sales: (today._sum.subtotal ?? 0) - (today._sum.itemDiscount ?? 0),
+        orders: today._count,
+      },
+    };
+  }
+
+  async toMerchant(rows: OrderWithItems[]): Promise<MerchantOrderResponse[]> {
+    const [couriers, customers] = await Promise.all([
+      this.couriers(rows),
+      this.names(rows.map((r) => r.customerId)),
+    ]);
+    return rows.map((o) => {
+      const base = baseResponse(o, 'MERCHANT');
+      return {
+        ...base,
+        // "Serahkan ke kurir" baru muncul setelah ada kurir.
+        actions: base.actions.filter((a) => a !== 'HAND_OVER' || o.courierId !== null),
+        customerName: shortName(customers.get(o.customerId) ?? ''),
+        subtotal: o.subtotal,
+        itemDiscount: o.itemDiscount,
+        commissionPct: o.commissionPct,
+        commission: o.subtotal - o.itemDiscount - o.merchantEarning,
+        merchantEarning: o.merchantEarning,
+        prepMinutes: o.prepMinutes,
+        merchantDeadline: o.merchantDeadline,
+        courier: o.courierId ? (couriers.get(o.courierId) ?? null) : null,
+        acceptedAt: o.acceptedAt,
+        cookingAt: o.cookingAt,
+        readyAt: o.readyAt,
+        pickedUpAt: o.pickedUpAt,
+      };
+    });
+  }
+
+  // ───────────── Kurir ─────────────
+
+  async listForCourier(
+    userId: string,
+    q: { tab: (typeof COURIER_TABS)[number]; page: number; limit: number; skip: number },
+  ): Promise<Paginated<CourierOrderResponse>> {
+    const where: Prisma.OrderWhereInput = { courierId: userId, status: { in: COURIER_TAB[q.tab] } };
+    const [rows, total] = await this.page(where, q);
+    return paginate(await this.toCourier(rows), total, q);
+  }
+
+  async getForCourier(userId: string, id: string): Promise<CourierOrderResponse> {
+    return (await this.toCourier([await this.getScoped(this.courier(userId), id)]))[0];
+  }
+
+  async toCourier(rows: OrderWithItems[]): Promise<CourierOrderResponse[]> {
+    const pickups = new Map(
+      await Promise.all(
+        [...new Set(rows.map((r) => r.shopId))].map(
+          async (id) => [id, await this.shops.pickupInfo(id)] as const,
+        ),
+      ),
+    );
+    return rows.map((o) => {
+      const p = pickups.get(o.shopId)!;
+      return {
+        ...baseResponse(o, 'COURIER'),
+        pickup: { shopName: o.shopName, address: p.address, location: p.location },
+        delivery: { ...delivery(o), receiverName: shortName(o.receiverName) },
+        deliveryFee: o.deliveryFee,
+        courierCutPct: o.courierCutPct,
+        courierEarning: o.courierEarning,
+        pickedUpAt: o.pickedUpAt,
+        deliveredAt: o.deliveredAt,
+      };
+    });
+  }
+
+  // ───────────── Bantuan ─────────────
+
+  /** Status pesanan per id (riwayat saldo: Ditahan / Selesai / Dikembalikan). */
+  async statusesByIds(ids: string[]): Promise<Map<string, OrderStatus>> {
+    if (!ids.length) return new Map();
+    const rows = await this.prisma.order.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, status: true },
+    });
+    return new Map(rows.map((r) => [r.id, r.status]));
+  }
+
+  /** Pesanan pelanggan yang saldonya masih ditahan. */
+  async activeIdsForCustomer(userId: string): Promise<string[]> {
+    const rows = await this.prisma.order.findMany({
+      where: { customerId: userId, status: { in: [...ACTIVE_STATUSES] } },
+      select: { id: true },
+    });
+    return rows.map((r) => r.id);
+  }
+
+  async getScoped(actor: ActorRef, id: string): Promise<OrderWithItems> {
+    const o = await this.prisma.order.findFirst({
+      where: { AND: [actor.scope, { id }] },
+      include: withItems,
+    });
+    if (!o) throw new NotFoundException();
+    return o;
+  }
+
+  async getById(id: string): Promise<OrderWithItems> {
+    const o = await this.prisma.order.findUnique({ where: { id }, include: withItems });
+    if (!o) throw new NotFoundException();
+    return o;
+  }
+
+  private page(
+    where: Prisma.OrderWhereInput,
+    q: { skip: number; limit: number },
+    dir: 'asc' | 'desc' = 'desc',
+  ): Promise<[OrderWithItems[], number]> {
+    return Promise.all([
+      this.prisma.order.findMany({
+        where,
+        include: withItems,
+        orderBy: [{ createdAt: dir }, { id: dir }],
+        skip: q.skip,
+        take: q.limit,
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+  }
+
+  private async names(ids: string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(ids)];
+    const users = await Promise.all(unique.map((id) => this.users.findById(id)));
+    return new Map(unique.map((id, i) => [id, users[i]?.name ?? '']));
+  }
+
+  /** Kurir (nama singkat, kendaraan, HP untuk tombol telepon) — terlihat oleh pelanggan & warung pesanan itu. */
+  private async couriers(rows: Order[]): Promise<Map<string, OrderCourierResponse>> {
+    const ids = [...new Set(rows.map((r) => r.courierId).filter((x): x is string => !!x))];
+    if (!ids.length) return new Map();
+    const [vehicles, users] = await Promise.all([
+      this.partners.courierVehicles(ids),
+      Promise.all(ids.map((id) => this.users.findById(id))),
+    ]);
+    return new Map(
+      ids.map((id, i) => {
+        const v = vehicles.get(id);
+        return [
+          id,
+          {
+            id,
+            name: shortName(users[i]?.name ?? ''),
+            vehicle: v?.brand ?? '',
+            plate: v?.plate ?? '',
+            phone: users[i]?.phone ?? null,
+          },
+        ];
+      }),
+    );
+  }
+}
+
+function delivery(o: Order): OrderDeliveryResponse {
+  return {
+    label: o.deliveryLabel,
+    address: o.deliveryAddress,
+    detail: o.deliveryDetail,
+    receiverName: o.receiverName,
+    receiverPhone: o.receiverPhone,
+    location: { lat: o.deliveryLat, lng: o.deliveryLng },
+    courierNote: o.courierNote,
+    distanceKm: Math.round(o.distanceMeters / 100) / 10,
+  };
+}

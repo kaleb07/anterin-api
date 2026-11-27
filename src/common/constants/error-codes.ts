@@ -80,6 +80,8 @@ export const ErrorCode = {
   PROMO_NOT_EDITABLE: 'PROMO_NOT_EDITABLE',
   /** 409 – promo sudah dipakai, tidak bisa dihapus. */
   PROMO_IN_USE: 'PROMO_IN_USE',
+  /** 409 – promo pilihan tidak berlaku saat checkout. details: { reason, message? } */
+  PROMO_NOT_APPLICABLE: 'PROMO_NOT_APPLICABLE',
 
   // ── Wallet & ledger (Fase 5) ──
   /** 409 – saldo tersedia tidak cukup. */
@@ -93,6 +95,16 @@ export const ErrorCode = {
   IDEMPOTENCY_KEY_REQUIRED: 'IDEMPOTENCY_KEY_REQUIRED',
   /** 409 – key sama dipakai untuk request berbeda / masih diproses. */
   IDEMPOTENCY_CONFLICT: 'IDEMPOTENCY_CONFLICT',
+
+  // ── Pesanan (Fase 6) ──
+  /** 409 – total berubah sejak layar konfirmasi (harga/promo/ongkir). details: { total, quote } */
+  ORDER_PRICE_CHANGED: 'ORDER_PRICE_CHANGED',
+  /** 409 – aksi tidak sesuai status pesanan (state machine). details: { status } */
+  ORDER_INVALID_TRANSITION: 'ORDER_INVALID_TRANSITION',
+  /** 409 – pesanan sudah mulai dimasak, tidak bisa dibatalkan pelanggan. details: { status } */
+  ORDER_NOT_CANCELLABLE: 'ORDER_NOT_CANCELLABLE',
+  /** 409 – belum ada kurir yang ditugaskan (serah terima). */
+  ORDER_COURIER_NOT_ASSIGNED: 'ORDER_COURIER_NOT_ASSIGNED',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

@@ -202,6 +202,23 @@ export class PartnerApplicationsService {
   }
 
   /** Untuk job pembersih: draft > 24 jam yang tidak pernah dikirim. */
+  /** Kendaraan kurir untuk ditampilkan ke pelanggan/warung ("Honda Beat · D 4821 XY"). */
+  async courierVehicles(
+    courierIds: string[],
+  ): Promise<Map<string, { brand: string; plate: string; color: string }>> {
+    if (!courierIds.length) return new Map();
+    const rows = await this.prisma.partnerApplication.findMany({
+      where: { userId: { in: courierIds }, type: 'COURIER' },
+      select: { userId: true, vehicleBrand: true, vehiclePlate: true, vehicleColor: true },
+    });
+    return new Map(
+      rows.map((r) => [
+        r.userId,
+        { brand: r.vehicleBrand ?? '', plate: r.vehiclePlate ?? '', color: r.vehicleColor ?? '' },
+      ]),
+    );
+  }
+
   async purgeAbandonedDrafts(olderThan: Date): Promise<number> {
     const drafts = await this.prisma.partnerApplication.findMany({
       where: { status: 'DRAFT', createdAt: { lt: olderThan }, user: { status: 'UNVERIFIED' } },

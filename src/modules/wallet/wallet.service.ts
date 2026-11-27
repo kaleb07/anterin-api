@@ -1,9 +1,10 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { type Paginated, paginate } from '@/common/dto/pagination.dto';
-import { PrismaService } from '@/infrastructure/prisma/prisma.service';
-import type { WithdrawalStatus } from '@/infrastructure/prisma/generated/enums';
+import type { OrderStatus, WithdrawalStatus } from '@/infrastructure/prisma/generated/enums';
 import { LedgerQueryService, type UserLedgerRow } from '@/modules/ledger/ledger-query.service';
 import { LedgerService } from '@/modules/ledger/ledger.service';
+import { CANCELLED_STATUSES } from '@/modules/orders/order-state-machine';
+import { OrdersQueryService } from '@/modules/orders/orders-query.service';
 import { OPEN_TOPUP, TopupsService } from '@/modules/topups/topups.service';
 import { AccountDeletionRegistry } from '@/modules/users/account-deletion.registry';
 import { WithdrawalsService } from '@/modules/withdrawals/withdrawals.service';
@@ -27,11 +28,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 @Injectable()
 export class WalletService implements OnModuleInit {
   constructor(
-    private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
     private readonly ledgerQuery: LedgerQueryService,
     private readonly topups: TopupsService,
     private readonly withdrawals: WithdrawalsService,
+    private readonly orders: OrdersQueryService,
     private readonly deletion: AccountDeletionRegistry,
   ) {}
 
@@ -40,11 +41,11 @@ export class WalletService implements OnModuleInit {
     this.deletion.registerCheck('wallet', async (userId) => {
       const [{ available, held }, openTopups] = await Promise.all([
         this.ledger.balances(userId),
-        this.prisma.topupRequest.count({ where: { userId, status: 'AWAITING_REVIEW' } }),
+        this.topups.countAwaitingReview(userId),
       ]);
       if (available > 0)
         return `Saldo masih Rp${available.toLocaleString('id-ID')}. Tarik saldo terlebih dahulu.`;
-      if (held > 0) return 'Masih ada dana ditahan (penarikan sedang diproses).';
+      if (held > 0) return 'Masih ada dana ditahan (penarikan atau pesanan sedang berjalan).';
       if (openTopups > 0) return 'Masih ada top up yang sedang diverifikasi admin.';
       return null;
     });
@@ -60,41 +61,52 @@ export class WalletService implements OnModuleInit {
   }
 
   async history(userId: string, q: WalletHistoryQueryDto): Promise<Paginated<WalletHistoryItem>> {
+    // Filter Ditahan/Berhasil butuh daftar penahanan yang masih berjalan (penarikan & pesanan).
     const heldIds = q.status
-      ? (
-          await this.prisma.withdrawal.findMany({
-            where: { userId, status: 'REQUESTED' },
-            select: { id: true },
-          })
-        ).map((w) => w.id)
+      ? [
+          ...(await this.withdrawals.requestedIds(userId)),
+          ...(await this.orders.activeIdsForCustomer(userId)),
+        ]
       : [];
     const { rows, total } = await this.ledgerQuery.userAvailableHistory(userId, {
       direction: q.direction,
       since: new Date(Date.now() - q.days * DAY_MS),
       held: q.status
-        ? { withdrawalIds: heldIds, mode: q.status === 'HELD' ? 'only' : 'exclude' }
+        ? { referenceIds: heldIds, mode: q.status === 'HELD' ? 'only' : 'exclude' }
         : undefined,
       skip: (q.page - 1) * q.limit,
       take: q.limit,
     });
-    const withdrawalIds = rows
-      .filter((r) => r.type === 'WITHDRAWAL_REQUESTED' && r.referenceId)
-      .map((r) => r.referenceId as string);
-    const statuses = withdrawalIds.length
-      ? await this.withdrawals.statusesByIds(withdrawalIds)
-      : new Map<string, WithdrawalStatus>();
+    const refs = (type: string) =>
+      rows.filter((r) => r.type === type && r.referenceId).map((r) => r.referenceId as string);
+    const [withdrawals, orders] = await Promise.all([
+      this.withdrawals.statusesByIds(refs('WITHDRAWAL_REQUESTED')),
+      this.orders.statusesByIds(refs('ORDER_HOLD')),
+    ]);
     return paginate(
-      rows.map((r) => this.toItem(r, statuses)),
+      rows.map((r) => this.toItem(r, withdrawals, orders)),
       total,
       { page: q.page, limit: q.limit },
     );
   }
 
-  private toItem(r: UserLedgerRow, withdrawals: Map<string, WithdrawalStatus>): WalletHistoryItem {
+  private toItem(
+    r: UserLedgerRow,
+    withdrawals: Map<string, WithdrawalStatus>,
+    orders: Map<string, OrderStatus>,
+  ): WalletHistoryItem {
     let status: HistoryStatus = 'SUCCESS';
     if (r.type === 'WITHDRAWAL_REQUESTED' && r.referenceId) {
       const w = withdrawals.get(r.referenceId);
       status = w === 'COMPLETED' ? 'COMPLETED' : w === 'REJECTED' ? 'RETURNED' : 'HELD';
+    } else if (r.type === 'ORDER_HOLD' && r.referenceId) {
+      const o = orders.get(r.referenceId);
+      status =
+        o === 'DELIVERED'
+          ? 'COMPLETED'
+          : o && (CANCELLED_STATUSES as readonly string[]).includes(o)
+            ? 'RETURNED'
+            : 'HELD';
     }
     return {
       id: r.lineId,

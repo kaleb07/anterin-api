@@ -248,6 +248,15 @@ export class WithdrawalsService {
     return this.adminGet(id);
   }
 
+  /** Penarikan yang saldonya masih ditahan. */
+  async requestedIds(userId: string): Promise<string[]> {
+    const rows = await this.prisma.withdrawal.findMany({
+      where: { userId, status: 'REQUESTED' },
+      select: { id: true },
+    });
+    return rows.map((r) => r.id);
+  }
+
   async statusesByIds(ids: string[]): Promise<Map<string, WithdrawalStatus>> {
     const rows = await this.prisma.withdrawal.findMany({
       where: { id: { in: ids } },

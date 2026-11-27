@@ -30,6 +30,7 @@ import { AuditModule } from '@/modules/audit/audit.module';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { BankAccountsModule } from '@/modules/bank-accounts/bank-accounts.module';
 import { CouriersModule } from '@/modules/couriers/couriers.module';
+import { OrdersModule } from '@/modules/orders/orders.module';
 import { PartnersModule } from '@/modules/partners/partners.module';
 import { PricingModule } from '@/modules/pricing/pricing.module';
 import { PromosModule } from '@/modules/promos/promos.module';
@@ -90,6 +91,7 @@ import { HealthModule } from '@/health/health.module';
     TopupsModule,
     WithdrawalsModule,
     WalletModule,
+    OrdersModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },

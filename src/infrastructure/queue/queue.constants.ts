@@ -8,6 +8,8 @@ export const QueueName = {
   PARTNERS: 'partners',
   /** Kedaluwarsa top up 24 jam. */
   TOPUPS: 'topups',
+  /** Batal otomatis pesanan 5 menit (warung tidak merespons). */
+  ORDERS: 'orders',
 } as const;
 
 /** Prioritas BullMQ: angka kecil = lebih dulu. */

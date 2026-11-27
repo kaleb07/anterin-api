@@ -90,7 +90,13 @@ export class IdempotencyInterceptor implements NestInterceptor {
   /** null = key baru (sudah ditandai processing); selain itu data tersimpan. */
   private async claim(redisKey: string, fingerprint: string): Promise<Stored | null> {
     const processing: Stored = { state: 'processing', fingerprint };
-    const ok = await this.redis.set(redisKey, JSON.stringify(processing), 'EX', PROCESSING_TTL_SEC, 'NX');
+    const ok = await this.redis.set(
+      redisKey,
+      JSON.stringify(processing),
+      'EX',
+      PROCESSING_TTL_SEC,
+      'NX',
+    );
     if (ok === 'OK') return null;
     const raw = await this.redis.get(redisKey);
     return raw ? (JSON.parse(raw) as Stored) : null;

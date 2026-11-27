@@ -502,7 +502,10 @@ describe('Saldo: top up, tarik saldo, ledger (e2e)', () => {
         .expect(200);
       expect(csv.headers['content-type']).toContain('text/csv');
       expect(csv.headers['content-disposition']).toMatch(/attachment; filename="jurnal-/);
-      const rows = csv.text.replace(/^\uFEFF/, '').trim().split('\r\n');
+      const rows = csv.text
+        .replace(/^\uFEFF/, '')
+        .trim()
+        .split('\r\n');
       expect(rows[0]).toBe('waktu_wib,jenis,kode_referensi,keterangan,akun,debit,kredit,entry_id');
       expect(rows).toHaveLength(3);
 

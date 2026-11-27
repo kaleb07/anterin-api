@@ -288,6 +288,10 @@ export class TopupsService {
 
   // ───────────── Bantuan ─────────────
 
+  countAwaitingReview(userId: string): Promise<number> {
+    return this.prisma.topupRequest.count({ where: { userId, status: 'AWAITING_REVIEW' } });
+  }
+
   async statusesByIds(ids: string[]): Promise<Map<string, TopupStatus>> {
     const rows = await this.prisma.topupRequest.findMany({
       where: { id: { in: ids } },
