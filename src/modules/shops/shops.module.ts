@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { PromoRulesModule } from '@/modules/promos/promo-rules.module';
 import { UploadsModule } from '@/modules/uploads/uploads.module';
 import { CatalogController, FavoritesController } from './controllers/catalog.controller';
 import { MerchantShopController } from './controllers/merchant-shop.controller';
@@ -9,7 +10,7 @@ import { ShopsService } from './shops.service';
 
 /** Bounded context katalog: warung, menu, favorit. */
 @Module({
-  imports: [UploadsModule],
+  imports: [UploadsModule, PromoRulesModule],
   controllers: [CatalogController, FavoritesController, MerchantShopController],
   providers: [ShopsRepository, ShopsService, MenusService, FavoritesService],
   exports: [ShopsService],

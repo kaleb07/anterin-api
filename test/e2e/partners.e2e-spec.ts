@@ -10,6 +10,7 @@ import {
   fakeUpload,
   randomBase,
   registerMerchant,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 
 describe('Mitra: pendaftaran & verifikasi admin (e2e)', () => {
@@ -20,7 +21,7 @@ describe('Mitra: pendaftaran & verifikasi admin (e2e)', () => {
   beforeAll(async () => {
     ctx = await createTestApp();
     admin = await createAdmin(ctx);
-  });
+  }, SETUP_TIMEOUT_MS);
 
   afterAll(async () => {
     await ctx?.app.close();

@@ -413,6 +413,7 @@ model Shop {
   menuCategories MenuCategory[]
   menuItems      MenuItem[]
   favoritedBy    FavoriteShop[]
+  promos         Promo[]
 
   @@index([location], map: "shops_location_gist", type: Gist)
   @@index([name(ops: raw("gin_trgm_ops"))], map: "shops_name_trgm", type: Gin)
@@ -477,9 +478,10 @@ model MenuItem {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  shop     Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  category MenuCategory   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  photo    UploadedAsset? @relation("MenuPhoto", fields: [photoAssetId], references: [id], onDelete: SetNull)
+  shop       Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  category   MenuCategory   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  photo      UploadedAsset? @relation("MenuPhoto", fields: [photoAssetId], references: [id], onDelete: SetNull)
+  promoItems PromoItem[]
 
   @@index([shopId, deletedAt])
   @@index([name(ops: raw("gin_trgm_ops"))], map: "menu_items_name_trgm", type: Gin)
@@ -515,4 +517,123 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
   @@map("audit_logs")
+}
+
+// ───────────────────────────── Promo & harga (Fase 4) ─────────────────────────────
+
+/// PCT/NOMINAL = promo keranjang warung; ITEM_PRICE = harga spesial per menu (warung);
+/// DELIVERY_FEE = potongan ongkir (promo platform, dibuat admin).
+enum PromoType {
+  PCT
+  NOMINAL
+  ITEM_PRICE
+  DELIVERY_FEE
+}
+
+enum PromoStatus {
+  /// "Simpan draf" — belum tampil.
+  DRAFT
+  /// Diterbitkan & toggle aktif.
+  ACTIVE
+  /// Toggle dimatikan (bisa diaktifkan lagi).
+  INACTIVE
+}
+
+enum PromoScope {
+  /// Semua menu warung.
+  ALL
+  /// Hanya menu di PromoItem.
+  SELECTED
+}
+
+enum PromoCustomerLimit {
+  UNLIMITED
+  ONCE_PER_DAY
+  ONCE_PER_PROMO
+}
+
+model Promo {
+  id                    String             @id @default(cuid())
+  /// null = promo platform (DELIVERY_FEE, dibuat admin, biaya ditanggung platform).
+  shopId                String?            @map("shop_id")
+  type                  PromoType
+  status                PromoStatus        @default(DRAFT)
+  title                 String
+  terms                 String?
+  /// PCT: persen 1–90.
+  percent               Int?
+  /// NOMINAL / DELIVERY_FEE: potongan rupiah.
+  amount                Int?
+  /// PCT: batas potongan per pesanan (rupiah).
+  maxDiscount           Int?               @map("max_discount")
+  /// Minimal belanja (rupiah), 0 = tanpa minimum.
+  minSubtotal           Int                @default(0) @map("min_subtotal")
+  scope                 PromoScope         @default(ALL)
+  /// Promo keranjang boleh dipakai bersama menu berharga spesial.
+  stackWithSpecialPrice Boolean            @default(false) @map("stack_with_special_price")
+  /// Periode (WIB): startsAt = 00:00 tanggal mulai, endsAt = 00:00 sehari setelah tanggal akhir (eksklusif).
+  startsAt              DateTime           @map("starts_at")
+  endsAt                DateTime           @map("ends_at")
+  /// Hari berlaku ISO 1 = Senin … 7 = Minggu.
+  daysOfWeek            Int[]              @map("days_of_week")
+  /// Jam tertentu (happy hour), menit sejak 00:00 WIB. Keduanya null = sepanjang hari.
+  startMinute           Int?               @map("start_minute")
+  endMinute             Int?               @map("end_minute")
+  /// Kuota total pemakaian; null = tanpa batas.
+  quotaTotal            Int?               @map("quota_total")
+  usedCount             Int                @default(0) @map("used_count")
+  customerLimit         PromoCustomerLimit @default(UNLIMITED) @map("customer_limit")
+  createdById           String             @map("created_by_id")
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
+
+  shop        Shop?             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  items       PromoItem[]
+  redemptions PromoRedemption[]
+
+  @@index([shopId, status])
+  @@index([type, status])
+  @@map("promos")
+}
+
+/// Menu pilihan (scope SELECTED) atau harga spesial (ITEM_PRICE).
+model PromoItem {
+  promoId      String @map("promo_id")
+  menuItemId   String @map("menu_item_id")
+  /// ITEM_PRICE: harga spesial (rupiah), harus < harga normal.
+  specialPrice Int?   @map("special_price")
+
+  promo    Promo    @relation(fields: [promoId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@id([promoId, menuItemId])
+  @@index([menuItemId])
+  @@map("promo_items")
+}
+
+/// Pemakaian promo per pesanan (ditulis saat checkout, Fase 6) — dasar kuota & batas per pelanggan.
+model PromoRedemption {
+  id        String   @id @default(cuid())
+  promoId   String   @map("promo_id")
+  userId    String   @map("user_id")
+  orderId   String?  @map("order_id")
+  discount  Int
+  createdAt DateTime @default(now()) @map("created_at")
+
+  promo Promo @relation(fields: [promoId], references: [id], onDelete: Restrict)
+
+  @@index([promoId, userId, createdAt])
+  @@map("promo_redemptions")
+}
+
+// ───────────────────────────── Pengaturan (dipakai sejak Fase 4, dikelola admin di Fase 10) ─────────────────────────────
+
+/// Nilai pengaturan per key (mis. "pricing.food"); skema & default ada di kode (SettingsService).
+model Setting {
+  key         String   @id
+  value       Json
+  updatedById String?  @map("updated_by_id")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
 }

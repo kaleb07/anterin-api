@@ -85,6 +85,9 @@ pnpm dev              # http://localhost:3000
 - **Auth:** access token (JWT, 15 menit) di body → kirim sebagai `Authorization: Bearer …`. Refresh token **hanya** di cookie
   `refresh_token` (httpOnly, Secure, SameSite=Lax, path `/api/v1/auth`) → FE memanggil `POST /api/v1/auth/refresh`
   dengan `credentials: 'include'`. Refresh token dirotasi; token lama yang dipakai ulang mencabut semua sesi.
+- **Harga & ongkir:** `POST /api/v1/pricing/quote` menghitung harga spesial, satu promo per pesanan, ongkir, dan total
+  (integer rupiah). Ongkir makanan default Rp5.000 untuk 1 km pertama + Rp1.000/km (tabel `settings`). Tanpa
+  `GOOGLE_MAPS_SERVER_KEY` (dev/test) jarak rute diestimasi dan ditandai `delivery.estimated: true`.
 - Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.
 
 ## Keamanan

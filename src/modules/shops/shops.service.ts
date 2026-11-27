@@ -10,6 +10,8 @@ import type {
   UploadedAsset,
 } from '@/infrastructure/prisma/generated/client';
 import type { ShopOperationalStatus } from '@/infrastructure/prisma/generated/enums';
+import { type PromoRule, liveCheck } from '@/modules/pricing/promo-rules';
+import { PromoRulesReadService } from '@/modules/promos/promo-rules-read.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
 import type {
   ListShopsQueryDto,
@@ -44,6 +46,7 @@ export class ShopsService {
     private readonly repo: ShopsRepository,
     private readonly prisma: PrismaService,
     private readonly uploads: UploadsService,
+    private readonly promoRules: PromoRulesReadService,
   ) {}
 
   // ───────────── Validasi input bersama ─────────────
@@ -234,12 +237,14 @@ export class ShopsService {
       limit: MAX_SCAN,
     });
     const ids = rows.map((r) => r.id);
-    const [hours, categories, favorites] = await Promise.all([
+    const now = new Date();
+    const [hours, categories, favorites, promos] = await Promise.all([
       this.repo.hoursFor(ids),
       this.repo.categoriesFor(ids),
       userId ? this.repo.favoriteIds(userId, ids) : Promise.resolve(new Set<string>()),
+      this.promoRules.forShops(ids, now),
     ]);
-    const now = new Date();
+    const livePromos = promos.filter((p) => liveCheck(p, now) === null);
     const items = rows.map((r) => ({
       id: r.id,
       name: r.name,
@@ -256,6 +261,8 @@ export class ShopsService {
         now,
       ),
       isFavorite: favorites.has(r.id),
+      // Label promo di kartu warung (02), mis. "Diskon 20% menu pilihan".
+      promoTitle: livePromos.find((p) => p.shopId === r.id)?.title ?? null,
     }));
     // Warung buka lebih dulu, lalu yang terdekat.
     items.sort(
@@ -299,23 +306,13 @@ export class ShopsService {
    * AC Fase 3: warung tutup tidak bisa dipesan.
    */
   async assertOrderable(shopId: string, itemIds: string[], at: Date = new Date()): Promise<void> {
-    const shop = await this.prisma.shop.findUnique({
-      where: { id: shopId },
-      include: { hours: true },
-    });
-    if (!shop) throw new NotFoundException();
-    const state = computeOpenState(shop, shop.hours, at);
+    const { state, unavailableItemIds: unavailable } = await this.orderability(shopId, itemIds, at);
     if (!state.isOpen) {
       throw new AppException(ErrorCode.SHOP_CLOSED, 'Warung sedang tutup.', HttpStatus.CONFLICT, {
         reason: state.reason,
         nextOpenAt: state.nextOpenAt,
       });
     }
-    const items = await this.prisma.menuItem.findMany({
-      where: { id: { in: itemIds }, shopId, deletedAt: null },
-      select: { id: true, isAvailable: true },
-    });
-    const unavailable = itemIds.filter((id) => !items.find((i) => i.id === id && i.isAvailable));
     if (unavailable.length) {
       throw new AppException(
         ErrorCode.MENU_ITEM_UNAVAILABLE,
@@ -328,13 +325,84 @@ export class ShopsService {
     }
   }
 
+  /** Status pesanan tanpa melempar error (dipakai quote 04b untuk menampilkan peringatan). */
+  async orderability(
+    shopId: string,
+    itemIds: string[],
+    at: Date = new Date(),
+  ): Promise<{ state: OpenStateResponse; unavailableItemIds: string[] }> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      include: { hours: true },
+    });
+    if (!shop) throw new NotFoundException();
+    const items = await this.prisma.menuItem.findMany({
+      where: { id: { in: itemIds }, shopId, deletedAt: null },
+      select: { id: true, isAvailable: true },
+    });
+    return {
+      state: computeOpenState(shop, shop.hours, at),
+      unavailableItemIds: itemIds.filter((id) => !items.find((i) => i.id === id && i.isAvailable)),
+    };
+  }
+
+  /** Menu milik warung (belum dihapus) — validasi promo & keranjang. */
+  async menuItemsOf(
+    shopId: string,
+    ids: string[],
+  ): Promise<Map<string, { name: string; price: number; isAvailable: boolean }>> {
+    if (!ids.length) return new Map();
+    const rows = await this.prisma.menuItem.findMany({
+      where: { id: { in: ids }, shopId, deletedAt: null },
+      select: { id: true, name: true, price: true, isAvailable: true },
+    });
+    return new Map(
+      rows.map((r) => [r.id, { name: r.name, price: r.price, isAvailable: r.isAvailable }]),
+    );
+  }
+
+  /** Data warung untuk quote/checkout — hanya warung aktif (selain itu 404). */
+  async forQuote(
+    shopId: string,
+  ): Promise<{ id: string; name: string; location: { lat: number; lng: number } }> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      select: { id: true, name: true, isActive: true },
+    });
+    if (!shop?.isActive) throw new NotFoundException();
+    return { id: shop.id, name: shop.name, location: await this.repo.location(shop.id) };
+  }
+
+  /** Harga spesial termurah yang sedang berlaku per menu. */
+  specialPrices(
+    promos: PromoRule[],
+    at: Date = new Date(),
+  ): Map<string, { price: number; title: string; endsAt: Date }> {
+    const map = new Map<string, { price: number; title: string; endsAt: Date }>();
+    for (const p of promos) {
+      if (p.type !== 'ITEM_PRICE' || liveCheck(p, at) !== null) continue;
+      for (const [itemId, price] of p.items) {
+        const current = map.get(itemId);
+        if (price != null && (!current || price < current.price)) {
+          map.set(itemId, { price, title: p.title, endsAt: p.endsAt });
+        }
+      }
+    }
+    return map;
+  }
+
   // ───────────── Pembentuk respons ─────────────
 
   openState(shop: Pick<Shop, 'isActive' | 'opStatus'>, hours: DayHours[]): OpenStateResponse {
     return computeOpenState(shop, hours);
   }
 
-  menuItemResponse(i: ItemWithPhoto): MenuItemResponse {
+  menuItemResponse(
+    i: ItemWithPhoto,
+    specials: Map<string, { price: number; title: string; endsAt: Date }> = new Map(),
+  ): MenuItemResponse {
+    const special = specials.get(i.id);
+    const hasSpecial = !!special && special.price < i.price;
     return {
       id: i.id,
       categoryId: i.categoryId,
@@ -345,6 +413,9 @@ export class ShopsService {
       isAvailable: i.isAvailable,
       isRecommended: i.isRecommended,
       sortOrder: i.sortOrder,
+      specialPrice: hasSpecial ? special.price : null,
+      specialPromoTitle: hasSpecial ? special.title : null,
+      specialEndsAt: hasSpecial ? special.endsAt : null,
     };
   }
 
@@ -381,7 +452,12 @@ export class ShopsService {
         },
       },
     });
-    const items = shop.menuItems.map((i) => this.menuItemResponse(i));
+    const now = new Date();
+    const promos = (await this.promoRules.forShops([shopId], now)).filter(
+      (p) => liveCheck(p, now) === null,
+    );
+    const specials = this.specialPrices(promos, now);
+    const items = shop.menuItems.map((i) => this.menuItemResponse(i, specials));
     const menu: MenuCategoryResponse[] = shop.menuCategories.map((c) => ({
       id: c.id,
       name: c.name,
@@ -401,6 +477,21 @@ export class ShopsService {
       bannerUrl: this.uploads.publicUrl(shop.banner, 960),
       openState: computeOpenState(shop, shop.hours),
       recommended: items.filter((i) => i.isRecommended),
+      // "Diskon untukmu" (03/03b): promo keranjang warung yang sedang berlaku.
+      promos: promos
+        .filter((p) => p.type === 'PCT' || p.type === 'NOMINAL')
+        .map((p) => ({
+          id: p.id,
+          title: p.title,
+          type: p.type as 'PCT' | 'NOMINAL',
+          percent: p.percent,
+          amount: p.amount,
+          maxDiscount: p.maxDiscount,
+          minSubtotal: p.minSubtotal,
+          scope: p.scope,
+          stackWithSpecialPrice: p.stackWithSpecialPrice,
+          endsAt: p.endsAt,
+        })),
       menu,
       distanceKm: null,
       isFavorite: false,

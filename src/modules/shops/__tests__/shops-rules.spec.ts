@@ -13,7 +13,7 @@ describe('likePattern', () => {
 });
 
 describe('ShopsService.toDayHours', () => {
-  const svc = new ShopsService({} as never, {} as never, {} as never);
+  const svc = new ShopsService({} as never, {} as never, {} as never, {} as never);
 
   it('mengonversi HH:mm → menit', () => {
     expect(svc.toDayHours([{ dayOfWeek: 1, open: '08:00', close: '21:00' }])).toEqual([

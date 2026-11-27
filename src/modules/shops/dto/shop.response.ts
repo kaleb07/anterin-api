@@ -40,6 +40,8 @@ export class ShopListItemResponse {
   @ApiProperty({ nullable: true, type: String }) bannerUrl!: string | null;
   @ApiProperty({ type: OpenStateResponse }) openState!: OpenStateResponse;
   @ApiProperty() isFavorite!: boolean;
+  @ApiProperty({ nullable: true, type: String, example: 'Diskon 20% menu pilihan' })
+  promoTitle!: string | null;
 }
 
 export class ShopListResponse {
@@ -59,6 +61,14 @@ export class MenuItemResponse {
   @ApiProperty({ description: 'false = label "Habis"' }) isAvailable!: boolean;
   @ApiProperty() isRecommended!: boolean;
   @ApiProperty() sortOrder!: number;
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    description: 'Harga spesial yang sedang berlaku (harga normal tampil dicoret)',
+  })
+  specialPrice!: number | null;
+  @ApiProperty({ nullable: true, type: String }) specialPromoTitle!: string | null;
+  @ApiProperty({ nullable: true, type: Date }) specialEndsAt!: Date | null;
 }
 
 export class MenuCategoryResponse {
@@ -66,6 +76,19 @@ export class MenuCategoryResponse {
   @ApiProperty() name!: string;
   @ApiProperty() sortOrder!: number;
   @ApiProperty({ type: [MenuItemResponse] }) items!: MenuItemResponse[];
+}
+
+export class ShopPromoSummaryResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty({ enum: ['PCT', 'NOMINAL'] }) type!: 'PCT' | 'NOMINAL';
+  @ApiProperty({ nullable: true, type: Number }) percent!: number | null;
+  @ApiProperty({ nullable: true, type: Number }) amount!: number | null;
+  @ApiProperty({ nullable: true, type: Number }) maxDiscount!: number | null;
+  @ApiProperty() minSubtotal!: number;
+  @ApiProperty({ enum: ['ALL', 'SELECTED'] }) scope!: 'ALL' | 'SELECTED';
+  @ApiProperty() stackWithSpecialPrice!: boolean;
+  @ApiProperty() endsAt!: Date;
 }
 
 export class ShopDetailResponse {
@@ -84,6 +107,8 @@ export class ShopDetailResponse {
   @ApiProperty() isFavorite!: boolean;
   @ApiProperty({ type: [MenuItemResponse], description: 'Bagian "Rekomendasi"' })
   recommended!: MenuItemResponse[];
+  @ApiProperty({ type: [ShopPromoSummaryResponse], description: '"Diskon untukmu"' })
+  promos!: ShopPromoSummaryResponse[];
   @ApiProperty({ type: [MenuCategoryResponse] }) menu!: MenuCategoryResponse[];
 }
 

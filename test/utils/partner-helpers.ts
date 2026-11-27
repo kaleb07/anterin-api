@@ -14,6 +14,9 @@ export interface Ctx {
 
 const http = (ctx: Ctx) => request(ctx.app.getHttpServer());
 
+/** Setup e2e yang mendaftarkan beberapa mitra lewat API sungguhan (Neon jarak jauh) butuh waktu lebih. */
+export const SETUP_TIMEOUT_MS = 180_000;
+
 /** Buka setiap hari 00:00–23:59 WIB agar test tidak bergantung jam berjalan. */
 export const ALL_DAY = [1, 2, 3, 4, 5, 6, 7].map((d) => ({
   dayOfWeek: d,

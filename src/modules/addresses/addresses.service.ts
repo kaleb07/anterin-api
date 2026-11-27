@@ -77,6 +77,11 @@ export class AddressesService implements OnModuleInit {
     });
   }
 
+  /** Alamat milik user (404 bila milik orang lain) — dipakai quote/checkout. */
+  getOwned(userId: string, id: string): Promise<AddressResponse> {
+    return this.getOrThrow(userId, id);
+  }
+
   /** 404 juga untuk alamat milik user lain — tidak membocorkan keberadaannya. */
   private async getOrThrow(userId: string, id: string): Promise<AddressResponse> {
     const found = await this.repo.findOne(userId, id);

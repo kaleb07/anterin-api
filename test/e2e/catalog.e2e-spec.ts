@@ -12,6 +12,7 @@ import {
   offsetKm,
   randomBase,
   registerMerchant,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 
 interface ListItem {
@@ -76,7 +77,7 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       inactive: await ids(inactive),
     };
     customerToken = `Bearer ${(await registerAndVerify(http, ctx.mail, 'katalog')).login.body.accessToken as string}`;
-  });
+  }, SETUP_TIMEOUT_MS);
 
   afterAll(async () => {
     await ctx?.app.close();

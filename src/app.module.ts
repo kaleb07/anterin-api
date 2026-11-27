@@ -22,6 +22,7 @@ import { PrismaModule } from '@/infrastructure/prisma/prisma.module';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
 import { CloudinaryModule } from '@/infrastructure/cloudinary/cloudinary.module';
 import { MailModule } from '@/infrastructure/mail/mail.module';
+import { MapsModule } from '@/infrastructure/maps/maps.module';
 import { QueueModule } from '@/infrastructure/queue/queue.module';
 import { RedisModule } from '@/infrastructure/redis/redis.module';
 import { AddressesModule } from '@/modules/addresses/addresses.module';
@@ -30,6 +31,9 @@ import { AuthModule } from '@/modules/auth/auth.module';
 import { BankAccountsModule } from '@/modules/bank-accounts/bank-accounts.module';
 import { CouriersModule } from '@/modules/couriers/couriers.module';
 import { PartnersModule } from '@/modules/partners/partners.module';
+import { PricingModule } from '@/modules/pricing/pricing.module';
+import { PromosModule } from '@/modules/promos/promos.module';
+import { SettingsModule } from '@/modules/settings/settings.module';
 import { ServiceAreasModule } from '@/modules/service-areas/service-areas.module';
 import { ShopsModule } from '@/modules/shops/shops.module';
 import { UploadsModule } from '@/modules/uploads/uploads.module';
@@ -63,6 +67,8 @@ import { HealthModule } from '@/health/health.module';
     QueueModule,
     MailModule,
     CloudinaryModule,
+    MapsModule,
+    SettingsModule,
     AuditModule,
     HealthModule,
     UsersModule,
@@ -74,6 +80,8 @@ import { HealthModule } from '@/health/health.module';
     ShopsModule,
     CouriersModule,
     PartnersModule,
+    PromosModule,
+    PricingModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },

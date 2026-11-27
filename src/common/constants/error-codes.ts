@@ -72,6 +72,14 @@ export const ErrorCode = {
   SHOP_CLOSED: 'SHOP_CLOSED',
   MENU_ITEM_UNAVAILABLE: 'MENU_ITEM_UNAVAILABLE',
   MENU_CATEGORY_IN_USE: 'MENU_CATEGORY_IN_USE',
+
+  // ── Promo & harga (Fase 4) ──
+  /** 400 – data promo tidak valid. details: [{ field, messages }] */
+  PROMO_INVALID: 'PROMO_INVALID',
+  /** 409 – transisi status promo tidak diizinkan. */
+  PROMO_NOT_EDITABLE: 'PROMO_NOT_EDITABLE',
+  /** 409 – promo sudah dipakai, tidak bisa dihapus. */
+  PROMO_IN_USE: 'PROMO_IN_USE',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

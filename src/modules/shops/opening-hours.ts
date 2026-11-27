@@ -4,8 +4,7 @@
  * closeMinute < openMinute = buka melewati tengah malam (mis. 16:00–02:00).
  */
 
-const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { DAY_MS, wibParts as wib } from '@/common/utils/wib';
 
 export interface DayHours {
   dayOfWeek: number;
@@ -32,16 +31,6 @@ export interface OpenState {
   closesAt: Date | null;
   /** Bila tutup karena jadwal: kapan buka lagi (layar 03b "buka 08.00"). */
   nextOpenAt: Date | null;
-}
-
-function wib(at: Date): { isoDay: number; minute: number; midnightMs: number } {
-  const t = new Date(at.getTime() + WIB_OFFSET_MS);
-  const midnightWib = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate());
-  return {
-    isoDay: ((t.getUTCDay() + 6) % 7) + 1,
-    minute: t.getUTCHours() * 60 + t.getUTCMinutes(),
-    midnightMs: midnightWib - WIB_OFFSET_MS, // 00:00 WIB hari ini dalam epoch UTC
-  };
 }
 
 const shiftDay = (isoDay: number, delta: number) => ((((isoDay - 1 + delta) % 7) + 7) % 7) + 1;
