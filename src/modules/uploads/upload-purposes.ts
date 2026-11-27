@@ -1,0 +1,46 @@
+import { UploadPurpose, UserRole } from '@/infrastructure/prisma/generated/enums';
+import type { DeliveryType } from '@/infrastructure/cloudinary/cloudinary.client';
+
+const IMAGES = ['jpg', 'jpeg', 'png', 'webp'];
+const IMAGES_AND_PDF = [...IMAGES, 'pdf'];
+
+export interface PurposeRule {
+  /** Role yang boleh meminta signature. */
+  roles: readonly UserRole[];
+  /** `authenticated` = hanya via signed URL berumur pendek setelah cek otorisasi. */
+  delivery: DeliveryType;
+  formats: readonly string[];
+}
+
+/** task.md 0c — tabel purpose → folder & tipe pengiriman. */
+export const PURPOSE_RULES: Record<UploadPurpose, PurposeRule> = {
+  MENU_PHOTO: { roles: [UserRole.MERCHANT], delivery: 'upload', formats: IMAGES },
+  SHOP_BANNER: { roles: [UserRole.MERCHANT], delivery: 'upload', formats: IMAGES },
+  AVATAR: {
+    roles: [UserRole.CUSTOMER, UserRole.MERCHANT, UserRole.COURIER],
+    delivery: 'upload',
+    formats: IMAGES,
+  },
+  TOPUP_PROOF: {
+    roles: [UserRole.CUSTOMER, UserRole.MERCHANT, UserRole.COURIER],
+    delivery: 'authenticated',
+    formats: IMAGES_AND_PDF,
+  },
+  PARTNER_DOCUMENT: {
+    roles: [UserRole.MERCHANT, UserRole.COURIER],
+    delivery: 'authenticated',
+    formats: IMAGES_AND_PDF,
+  },
+  REPORT_PHOTO: {
+    roles: [UserRole.CUSTOMER, UserRole.MERCHANT, UserRole.COURIER],
+    delivery: 'authenticated',
+    formats: IMAGES,
+  },
+  PICKUP_PROOF: { roles: [UserRole.COURIER], delivery: 'authenticated', formats: IMAGES },
+};
+
+/** `antarin/dev/private/partner_document/<ownerId>` */
+export function purposeFolder(rootFolder: string, purpose: UploadPurpose, ownerId: string): string {
+  const access = PURPOSE_RULES[purpose].delivery === 'upload' ? 'public' : 'private';
+  return `${rootFolder}/${access}/${purpose.toLowerCase()}/${ownerId}`;
+}

@@ -64,6 +64,8 @@ export const envSchema = z
       .default('info'),
     /** Jumlah hop reverse proxy yang dipercaya (untuk IP klien & rate limit). 0 = tidak ada. */
     TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
+    /** Rate limit global endpoint publik per IP per menit (task: 60). */
+    THROTTLE_PUBLIC_LIMIT: z.coerce.number().int().min(1).max(100_000).default(60),
     /** Daftar origin FE yang diizinkan CORS, dipisah koma. */
     CORS_ORIGINS: csv,
     SWAGGER_ENABLED: bool.optional(),
@@ -104,8 +106,13 @@ export const envSchema = z
 
     // Brevo – email transaksional via REST API.
     BREVO_API_KEY: optionalString,
+    /** Alamat saja, atau format `Nama <alamat>` (alamat diambil; nama dari BREVO_SENDER_NAME). */
     BREVO_SENDER_EMAIL: z.preprocess(
-      emptyToUndefined,
+      (v) => {
+        if (v === '') return undefined;
+        const angle = typeof v === 'string' ? /<\s*([^<>\s]+)\s*>\s*$/.exec(v) : null;
+        return angle ? angle[1] : v;
+      },
       z.email({ error: 'BREVO_SENDER_EMAIL harus email valid' }).optional(),
     ),
     BREVO_SENDER_NAME: z.string().min(1).default('Antarin'),

@@ -130,6 +130,16 @@ describe('validateEnv', () => {
       );
     });
 
+    it('BREVO_SENDER_EMAIL format "Nama <email>" → alamat saja', () => {
+      const env = validateEnv({
+        ...validEnv(),
+        ...cloudinary,
+        ...brevo,
+        BREVO_SENDER_EMAIL: 'Antarin <no-reply@antarin.example>',
+      });
+      expect(env.BREVO_SENDER_EMAIL).toBe('no-reply@antarin.example');
+    });
+
     it('webhook secret saja (dibuat setup:env) tidak mengaktifkan aturan Brevo', () => {
       expect(issuesOf({ ...validEnv(), BREVO_WEBHOOK_SECRET: 'w'.repeat(32) })).toEqual([]);
     });

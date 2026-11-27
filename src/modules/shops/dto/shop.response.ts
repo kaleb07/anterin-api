@@ -1,0 +1,94 @@
+import { ApiProperty } from '@nestjs/swagger';
+import { ShopOperationalStatus } from '@/infrastructure/prisma/generated/enums';
+import { LatLngDto } from '@/modules/addresses/dto/address.dto';
+import { PageMetaDto } from '@/common/dto/pagination.dto';
+
+export class ShopCategoryResponse {
+  @ApiProperty({ example: 'mie-bakso' }) slug!: string;
+  @ApiProperty({ example: 'Mie & bakso' }) name!: string;
+}
+
+export class OpenStateResponse {
+  @ApiProperty() isOpen!: boolean;
+  @ApiProperty({
+    enum: ['INACTIVE', 'MANUAL_CLOSED', 'BREAK', 'OUTSIDE_HOURS', 'NO_SCHEDULE'],
+    nullable: true,
+  })
+  reason!: string | null;
+  @ApiProperty({ nullable: true, type: Date }) closesAt!: Date | null;
+  @ApiProperty({ nullable: true, type: Date, description: 'Untuk label "Tutup · buka 08.00"' })
+  nextOpenAt!: Date | null;
+}
+
+export class RatingResponse {
+  @ApiProperty({ example: 4.7, nullable: true, type: Number }) average!: number | null;
+  @ApiProperty({ example: 1200 }) count!: number;
+}
+
+export class ShopHoursResponse {
+  @ApiProperty() dayOfWeek!: number;
+  @ApiProperty({ example: '08:00' }) open!: string;
+  @ApiProperty({ example: '21:00' }) close!: string;
+}
+
+export class ShopListItemResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty({ type: [ShopCategoryResponse] }) categories!: ShopCategoryResponse[];
+  @ApiProperty({ example: 1.2 }) distanceKm!: number;
+  @ApiProperty({ type: RatingResponse }) rating!: RatingResponse;
+  @ApiProperty({ nullable: true, type: String }) bannerUrl!: string | null;
+  @ApiProperty({ type: OpenStateResponse }) openState!: OpenStateResponse;
+  @ApiProperty() isFavorite!: boolean;
+}
+
+export class ShopListResponse {
+  @ApiProperty({ type: [ShopListItemResponse] }) items!: ShopListItemResponse[];
+  @ApiProperty({ type: PageMetaDto }) meta!: PageMetaDto;
+  @ApiProperty({ description: 'Jumlah warung buka dalam hasil (layar 02 "11 warung buka")' })
+  openCount!: number;
+}
+
+export class MenuItemResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() categoryId!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty({ nullable: true, type: String }) description!: string | null;
+  @ApiProperty({ example: 27500, description: 'Harga normal (integer rupiah)' }) price!: number;
+  @ApiProperty({ nullable: true, type: String }) photoUrl!: string | null;
+  @ApiProperty({ description: 'false = label "Habis"' }) isAvailable!: boolean;
+  @ApiProperty() isRecommended!: boolean;
+  @ApiProperty() sortOrder!: number;
+}
+
+export class MenuCategoryResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() sortOrder!: number;
+  @ApiProperty({ type: [MenuItemResponse] }) items!: MenuItemResponse[];
+}
+
+export class ShopDetailResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty({ nullable: true, type: String }) description!: string | null;
+  @ApiProperty({ nullable: true, type: String }) phone!: string | null;
+  @ApiProperty() address!: string;
+  @ApiProperty({ type: LatLngDto }) location!: LatLngDto;
+  @ApiProperty({ type: [ShopCategoryResponse] }) categories!: ShopCategoryResponse[];
+  @ApiProperty({ type: [ShopHoursResponse] }) hours!: ShopHoursResponse[];
+  @ApiProperty({ type: RatingResponse }) rating!: RatingResponse;
+  @ApiProperty({ nullable: true, type: String }) bannerUrl!: string | null;
+  @ApiProperty({ type: OpenStateResponse }) openState!: OpenStateResponse;
+  @ApiProperty({ nullable: true, type: Number }) distanceKm!: number | null;
+  @ApiProperty() isFavorite!: boolean;
+  @ApiProperty({ type: [MenuItemResponse], description: 'Bagian "Rekomendasi"' })
+  recommended!: MenuItemResponse[];
+  @ApiProperty({ type: [MenuCategoryResponse] }) menu!: MenuCategoryResponse[];
+}
+
+/** Tampilan merchant (M10): termasuk status aktif & status manual. */
+export class MerchantShopResponse extends ShopDetailResponse {
+  @ApiProperty() isActive!: boolean;
+  @ApiProperty({ enum: ShopOperationalStatus }) opStatus!: ShopOperationalStatus;
+}

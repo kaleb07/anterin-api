@@ -51,7 +51,8 @@ async function findBranch(name: string): Promise<NeonBranch | undefined> {
 
 function withSsl(uri: string): string {
   const url = new URL(uri);
-  if (!url.searchParams.has('sslmode')) url.searchParams.set('sslmode', 'require');
+  // verify-full = perilaku pg saat ini untuk 'require', tanpa SECURITY WARNING.
+  url.searchParams.set('sslmode', 'verify-full');
   return url.toString();
 }
 

@@ -1,0 +1,112 @@
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiNoContentResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiProperty,
+  ApiTags,
+} from '@nestjs/swagger';
+import { type AuthedRequest, CurrentUser, Public, Roles } from '@/common/decorators';
+import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
+import type { AuthUser } from '@/common/types/auth-user';
+import { PrismaService } from '@/infrastructure/prisma/prisma.service';
+import { ListShopsQueryDto, ShopDetailQueryDto } from '../dto/shop.dto';
+import { ShopCategoryResponse, ShopDetailResponse, ShopListResponse } from '../dto/shop.response';
+import { FavoritesService } from '../favorites.service';
+import { ShopsService } from '../shops.service';
+
+class FavoriteResponse {
+  @ApiProperty() shopId!: string;
+  @ApiProperty() createdAt!: Date;
+}
+
+@ApiTags('katalog')
+@Controller()
+export class CatalogController {
+  constructor(
+    private readonly shops: ShopsService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  @Public()
+  @Get('shop-categories')
+  @ApiOperation({ summary: 'Kategori warung (filter layar 02)' })
+  @ApiOkResponse({ type: [ShopCategoryResponse] })
+  categories(): Promise<ShopCategoryResponse[]> {
+    return this.prisma.shopCategory.findMany({
+      orderBy: { sortOrder: 'asc' },
+      select: { slug: true, name: true },
+    });
+  }
+
+  @Public()
+  @Get('shops')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Warung terdekat (02) — PostGIS ST_DWithin, buka lebih dulu lalu jarak',
+    description:
+      'Publik. Bila mengirim Bearer token, `isFavorite` terisi dan `favorites=true` bisa dipakai.',
+  })
+  @ApiOkResponse({ type: ShopListResponse })
+  list(@Query() query: ListShopsQueryDto, @Req() req: AuthedRequest): Promise<ShopListResponse> {
+    return this.shops.list(query, req.user?.id);
+  }
+
+  @Public()
+  @Get('shops/:id')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Detail warung + menu (03, 03b — menu tetap terlihat saat tutup)' })
+  @ApiOkResponse({ type: ShopDetailResponse })
+  detail(
+    @Param('id', ParseCuidPipe) id: string,
+    @Query() query: ShopDetailQueryDto,
+    @Req() req: AuthedRequest,
+  ): Promise<ShopDetailResponse> {
+    return this.shops.detail(id, query, req.user?.id);
+  }
+}
+
+@ApiTags('me / favorit')
+@ApiBearerAuth('access-token')
+@Roles('CUSTOMER')
+@Controller('me/favorites/shops')
+export class FavoritesController {
+  constructor(private readonly favorites: FavoritesService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Warung favorit' })
+  @ApiOkResponse({ type: [FavoriteResponse] })
+  list(@CurrentUser() u: AuthUser): Promise<FavoriteResponse[]> {
+    return this.favorites.list(u.id);
+  }
+
+  @Put(':shopId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Tandai favorit (idempoten)' })
+  @ApiNoContentResponse()
+  add(@CurrentUser() u: AuthUser, @Param('shopId', ParseCuidPipe) shopId: string): Promise<void> {
+    return this.favorites.add(u.id, shopId);
+  }
+
+  @Delete(':shopId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Hapus dari favorit (idempoten)' })
+  @ApiNoContentResponse()
+  remove(
+    @CurrentUser() u: AuthUser,
+    @Param('shopId', ParseCuidPipe) shopId: string,
+  ): Promise<void> {
+    return this.favorites.remove(u.id, shopId);
+  }
+}

@@ -1,5 +1,6 @@
-// Antarin – skema database (PostgreSQL 16 + PostGIS)
-// Uang selalu integer rupiah. Kolom spasial: Unsupported("geometry(...)") + raw SQL.
+// Antarin – skema database (Neon PostgreSQL + PostGIS)
+// Konvensi: tabel & kolom snake_case (enak dibaca di Neon SQL Editor / BI), id cuid.
+// Uang selalu integer rupiah. Kolom spasial: Unsupported("geography(...)") + raw SQL.
 
 generator client {
   provider     = "prisma-client"
@@ -12,4 +13,506 @@ datasource db {
   provider = "postgresql"
 }
 
-// Model ditambahkan mulai Fase 2 (User, RefreshToken, ...).
+// ───────────────────────────── Akun & auth (Fase 2) ─────────────────────────────
+
+enum UserRole {
+  CUSTOMER
+  MERCHANT
+  COURIER
+  ADMIN
+}
+
+enum UserStatus {
+  UNVERIFIED
+  ACTIVE
+  SUSPENDED
+  /// Akun dihapus pemilik (`DELETE /me`): data pribadi dianonimkan, tidak bisa login.
+  DELETED
+}
+
+model User {
+  id                String     @id @default(cuid())
+  role              UserRole
+  status            UserStatus @default(UNVERIFIED)
+  name              String
+  /// Selalu lowercase.
+  email             String     @unique
+  /// E.164, mis. +6281234567890.
+  phone             String?
+  passwordHash      String     @map("password_hash")
+  emailVerifiedAt   DateTime?  @map("email_verified_at")
+  /// Diisi saat sandi berubah; token yang terbit sebelumnya tidak berlaku.
+  passwordChangedAt DateTime?  @map("password_changed_at")
+  deletedAt         DateTime?  @map("deleted_at")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  refreshTokens      RefreshToken[]
+  otpCodes           OtpCode[]
+  addresses          Address[]
+  bankAccounts       BankAccount[]
+  partnerApplication PartnerApplication?
+  shop               Shop?
+  uploads            UploadedAsset[]
+  favoriteShops      FavoriteShop[]
+  workAreas          CourierWorkArea[]
+
+  @@index([role, status])
+  @@map("users")
+}
+
+/// Refresh token opaque (rotasi). Hanya hash yang disimpan. `sessionId` = satu perangkat/login;
+/// setiap rotasi membuat baris baru dengan sessionId yang sama.
+model RefreshToken {
+  id           String    @id @default(cuid())
+  userId       String    @map("user_id")
+  sessionId    String    @map("session_id")
+  /// HMAC-SHA256(token) dengan JWT_REFRESH_SECRET.
+  tokenHash    String    @unique @map("token_hash")
+  /// User-agent (dipotong) untuk daftar perangkat.
+  device       String?
+  ip           String?
+  expiresAt    DateTime  @map("expires_at")
+  revokedAt    DateTime? @map("revoked_at")
+  /// Diisi saat token dirotasi (dipakai mendeteksi reuse).
+  replacedById String?   @map("replaced_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([sessionId])
+  @@map("refresh_tokens")
+}
+
+enum OtpPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+  CHANGE_EMAIL
+}
+
+/// Kode OTP 6 digit. Kode asli TIDAK pernah disimpan — hanya HMAC-SHA256.
+model OtpCode {
+  id         String     @id @default(cuid())
+  userId     String     @map("user_id")
+  purpose    OtpPurpose
+  /// Email tujuan (lowercase). Untuk CHANGE_EMAIL = email baru.
+  target     String
+  codeHash   String     @map("code_hash")
+  attempts   Int        @default(0)
+  expiresAt  DateTime   @map("expires_at")
+  consumedAt DateTime?  @map("consumed_at")
+  createdAt  DateTime   @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, createdAt])
+  @@map("otp_codes")
+}
+
+enum EmailStatus {
+  QUEUED
+  SENT
+  /// Tidak dikirim: Brevo nonaktif / penerima di luar MAIL_DEV_ALLOWLIST / alamat ditandai bounce.
+  SKIPPED
+  FAILED
+  DELIVERED
+  BOUNCED
+  SPAM
+}
+
+/// Log pengiriman email. Isi email (termasuk OTP) TIDAK disimpan.
+model EmailLog {
+  id          String      @id @default(cuid())
+  templateKey String      @map("template_key")
+  /// Email penerima tersamar, mis. s•••a@gmail.com.
+  toMasked    String      @map("to_masked")
+  /// HMAC email penerima (untuk mencocokkan webhook bounce tanpa menyimpan alamat asli).
+  toHash      String      @map("to_hash")
+  messageId   String?     @map("message_id")
+  status      EmailStatus @default(QUEUED)
+  /// Alasan singkat (tanpa data pribadi) bila SKIPPED/FAILED.
+  reason      String?
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  @@index([toHash])
+  @@index([messageId])
+  @@map("email_logs")
+}
+
+/// Alamat tersimpan pelanggan (maks 5, tepat satu utama — dijaga partial unique index).
+model Address {
+  id            String                               @id @default(cuid())
+  userId        String                               @map("user_id")
+  label         String
+  address       String
+  detail        String?
+  /// Patokan untuk kurir.
+  note          String?
+  receiverName  String                               @map("receiver_name")
+  receiverPhone String                               @map("receiver_phone")
+  /// Titik dari pin peta (input user) — boleh disimpan permanen.
+  location      Unsupported("geography(Point,4326)")
+  placeId       String?                              @map("place_id")
+  isPrimary     Boolean                              @default(false) @map("is_primary")
+  createdAt     DateTime                             @default(now()) @map("created_at")
+  updatedAt     DateTime                             @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([location], map: "addresses_location_gist", type: Gist)
+  @@map("addresses")
+}
+
+enum BankCode {
+  BCA
+  BRI
+  BNI
+  MANDIRI
+  BSI
+  SEABANK
+  JAGO
+  DANA
+  GOPAY
+  OVO
+}
+
+/// Rekening penarikan (maks 3, tepat satu utama). Nomor rekening dienkripsi AES-256-GCM.
+model BankAccount {
+  id                 String   @id @default(cuid())
+  userId             String   @map("user_id")
+  bank               BankCode
+  /// base64(iv | authTag | ciphertext) — kunci ENCRYPTION_KEY.
+  accountNumberEnc   String   @map("account_number_enc")
+  /// HMAC nomor rekening untuk deteksi duplikat tanpa dekripsi.
+  accountNumberHash  String   @map("account_number_hash")
+  accountNumberLast4 String   @map("account_number_last4")
+  /// Snapshot nama akun saat rekening ditambahkan (harus sama dengan nama akun).
+  holderName         String   @map("holder_name")
+  isPrimary          Boolean  @default(false) @map("is_primary")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bank, accountNumberHash])
+  @@map("bank_accounts")
+}
+
+// ───────────────────────────── Area layanan (Fase 3, diperluas Fase 10b) ─────────────────────────────
+
+/// Area layanan. Fase 10b menambah poligon, jam operasional & tarif.
+model ServiceArea {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  city          String
+  active        Boolean  @default(true)
+  /// Layanan di area ini (layar 10b: "Makanan & kirim barang" / "Makanan saja").
+  servesFood    Boolean  @default(true) @map("serves_food")
+  servesParcel  Boolean  @default(true) @map("serves_parcel")
+  /// Badge "Butuh kurir" — diatur admin (Fase 10b).
+  needsCouriers Boolean  @default(false) @map("needs_couriers")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  couriers CourierWorkArea[]
+
+  @@map("service_areas")
+}
+
+// ───────────────────────────── Upload (Cloudinary) ─────────────────────────────
+
+enum UploadPurpose {
+  MENU_PHOTO
+  SHOP_BANNER
+  AVATAR
+  TOPUP_PROOF
+  PARTNER_DOCUMENT
+  REPORT_PHOTO
+  PICKUP_PROOF
+}
+
+enum UploadStatus {
+  /// Signature sudah diterbitkan, aset belum dipakai di data domain.
+  PENDING
+  ATTACHED
+}
+
+/// Aset Cloudinary. Hanya metadata yang disimpan; URL dibangun saat respons.
+model UploadedAsset {
+  id           String        @id @default(cuid())
+  ownerId      String        @map("owner_id")
+  purpose      UploadPurpose
+  publicId     String        @unique @map("public_id")
+  /// upload (publik CDN) atau authenticated (hanya via signed URL).
+  deliveryType String        @map("delivery_type")
+  status       UploadStatus  @default(PENDING)
+  version      Int?
+  format       String?
+  bytes        Int?
+  width        Int?
+  height       Int?
+  createdAt    DateTime      @default(now()) @map("created_at")
+  attachedAt   DateTime?     @map("attached_at")
+
+  owner           User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  applicationItem ApplicationItem?
+  shopBanner      Shop?            @relation("ShopBanner")
+  menuItem        MenuItem?        @relation("MenuPhoto")
+
+  @@index([status, createdAt])
+  @@map("uploaded_assets")
+}
+
+// ───────────────────────────── Pendaftaran mitra (Fase 3) ─────────────────────────────
+
+enum PartnerType {
+  MERCHANT
+  COURIER
+}
+
+enum ApplicationStatus {
+  /// Masih diisi (token pendaftaran), belum dikirim.
+  DRAFT
+  REVIEW
+  NEEDS_FIX
+  ACTIVE
+}
+
+/// Item yang dinilai admin satu per satu (A02/M15): dokumen + data.
+enum ApplicationItemKind {
+  KTP
+  SHOP_PHOTO
+  MENU_PHOTO
+  NIB
+  SHOP_DATA
+  SHOP_LOCATION
+  SIM_C
+  STNK
+  SELFIE_KTP
+  VEHICLE_DATA
+  BANK_ACCOUNT
+}
+
+enum ReviewStatus {
+  PENDING
+  ACCEPTED
+  NEEDS_FIX
+}
+
+enum VehicleType {
+  MOTOR
+}
+
+model PartnerApplication {
+  id           String            @id @default(cuid())
+  userId       String            @unique @map("user_id")
+  type         PartnerType
+  status       ApplicationStatus @default(DRAFT)
+  submittedAt  DateTime?         @map("submitted_at")
+  reviewedAt   DateTime?         @map("reviewed_at")
+  reviewedById String?           @map("reviewed_by_id")
+
+  vehicleType  VehicleType? @map("vehicle_type")
+  vehicleBrand String?      @map("vehicle_brand")
+  vehicleYear  Int?         @map("vehicle_year")
+  /// Nomor polisi huruf besar, mis. "D 1234 ABC".
+  vehiclePlate String?      @map("vehicle_plate")
+  vehicleColor String?      @map("vehicle_color")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user  User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items ApplicationItem[]
+
+  @@index([status, type, submittedAt])
+  @@map("partner_applications")
+}
+
+model ApplicationItem {
+  id            String              @id @default(cuid())
+  applicationId String              @map("application_id")
+  kind          ApplicationItemKind
+  status        ReviewStatus        @default(PENDING)
+  /// Alasan "Perlu diperbaiki" dari admin (tampil di M15/K11 dan email).
+  reason        String?
+  /// Untuk item dokumen.
+  assetId       String?             @unique @map("asset_id")
+  reviewedAt    DateTime?           @map("reviewed_at")
+  updatedAt     DateTime            @updatedAt @map("updated_at")
+
+  application PartnerApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  asset       UploadedAsset?     @relation(fields: [assetId], references: [id], onDelete: SetNull)
+
+  @@unique([applicationId, kind])
+  @@map("application_items")
+}
+
+/// Wilayah kerja kurir (10b/K14): tepat 1 utama + maks 2 tambahan, hanya dari area aktif.
+/// Satu utama per kurir dijaga partial unique index.
+model CourierWorkArea {
+  courierId String   @map("courier_id")
+  areaId    String   @map("area_id")
+  isPrimary Boolean  @default(false) @map("is_primary")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  courier User        @relation(fields: [courierId], references: [id], onDelete: Cascade)
+  area    ServiceArea @relation(fields: [areaId], references: [id], onDelete: Restrict)
+
+  @@id([courierId, areaId])
+  @@index([areaId])
+  @@map("courier_work_areas")
+}
+
+// ───────────────────────────── Warung & menu (Fase 3) ─────────────────────────────
+
+/// Kategori warung (Mie & bakso, Kopi & minuman, ...). Dikelola lewat seed.
+model ShopCategory {
+  id        String @id @default(cuid())
+  slug      String @unique
+  name      String
+  sortOrder Int    @default(0) @map("sort_order")
+
+  shops ShopCategoryOnShop[]
+
+  @@map("shop_categories")
+}
+
+/// Status manual dari merchant (Buka/Tutup/Istirahat), digabung dengan jam operasional.
+enum ShopOperationalStatus {
+  OPEN
+  CLOSED
+  BREAK
+}
+
+model Shop {
+  id            String                               @id @default(cuid())
+  ownerId       String                               @unique @map("owner_id")
+  name          String
+  description   String?
+  phone         String?
+  address       String
+  location      Unsupported("geography(Point,4326)")
+  /// Tampil di aplikasi pelanggan hanya setelah disetujui admin.
+  isActive      Boolean                              @default(false) @map("is_active")
+  opStatus      ShopOperationalStatus                @default(OPEN) @map("op_status")
+  bannerAssetId String?                              @unique @map("banner_asset_id")
+  /// Diisi modul rating (Fase 9). Rata-rata = ratingSum / ratingCount.
+  ratingSum     Int                                  @default(0) @map("rating_sum")
+  ratingCount   Int                                  @default(0) @map("rating_count")
+  createdAt     DateTime                             @default(now()) @map("created_at")
+  updatedAt     DateTime                             @updatedAt @map("updated_at")
+
+  owner          User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  banner         UploadedAsset?       @relation("ShopBanner", fields: [bannerAssetId], references: [id], onDelete: SetNull)
+  categories     ShopCategoryOnShop[]
+  hours          ShopHours[]
+  menuCategories MenuCategory[]
+  menuItems      MenuItem[]
+  favoritedBy    FavoriteShop[]
+
+  @@index([location], map: "shops_location_gist", type: Gist)
+  @@index([name(ops: raw("gin_trgm_ops"))], map: "shops_name_trgm", type: Gin)
+  @@index([isActive])
+  @@map("shops")
+}
+
+model ShopCategoryOnShop {
+  shopId     String @map("shop_id")
+  categoryId String @map("category_id")
+
+  shop     Shop         @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  category ShopCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([shopId, categoryId])
+  @@index([categoryId])
+  @@map("shop_categories_on_shops")
+}
+
+/// Jam operasional per hari. dayOfWeek ISO: 1 = Senin ... 7 = Minggu. Waktu = menit sejak 00:00 WIB.
+/// closeMinute < openMinute berarti buka melewati tengah malam.
+model ShopHours {
+  shopId      String @map("shop_id")
+  dayOfWeek   Int    @map("day_of_week")
+  openMinute  Int    @map("open_minute")
+  closeMinute Int    @map("close_minute")
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@id([shopId, dayOfWeek])
+  @@map("shop_hours")
+}
+
+model MenuCategory {
+  id        String   @id @default(cuid())
+  shopId    String   @map("shop_id")
+  name      String
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  shop  Shop       @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  items MenuItem[]
+
+  @@unique([shopId, name])
+  @@map("menu_categories")
+}
+
+model MenuItem {
+  id            String    @id @default(cuid())
+  shopId        String    @map("shop_id")
+  categoryId    String    @map("category_id")
+  name          String
+  description   String?
+  /// Harga normal, integer rupiah.
+  price         Int
+  photoAssetId  String?   @unique @map("photo_asset_id")
+  isAvailable   Boolean   @default(true) @map("is_available")
+  isRecommended Boolean   @default(false) @map("is_recommended")
+  sortOrder     Int       @default(0) @map("sort_order")
+  /// Soft delete: item lama tetap bisa dirujuk riwayat pesanan.
+  deletedAt     DateTime? @map("deleted_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  shop     Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  category MenuCategory   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  photo    UploadedAsset? @relation("MenuPhoto", fields: [photoAssetId], references: [id], onDelete: SetNull)
+
+  @@index([shopId, deletedAt])
+  @@index([name(ops: raw("gin_trgm_ops"))], map: "menu_items_name_trgm", type: Gin)
+  @@map("menu_items")
+}
+
+model FavoriteShop {
+  userId    String   @map("user_id")
+  shopId    String   @map("shop_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@id([userId, shopId])
+  @@index([shopId])
+  @@map("favorite_shops")
+}
+
+// ───────────────────────────── Audit (dipakai sejak Fase 3, dilengkapi Fase 10) ─────────────────────────────
+
+/// Jejak setiap aksi admin: siapa, apa, sebelum/sesudah. Tidak boleh memuat secret.
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String   @map("actor_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}

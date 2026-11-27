@@ -10,6 +10,7 @@ export const appConfig = registerAs('app', () => {
     port: env.PORT,
     logLevel: env.LOG_LEVEL,
     trustProxy: env.TRUST_PROXY,
+    throttlePublicLimit: env.THROTTLE_PUBLIC_LIMIT,
     corsOrigins: env.CORS_ORIGINS,
     swaggerEnabled: env.SWAGGER_ENABLED ?? env.NODE_ENV !== 'production',
     webUrl: env.APP_WEB_URL,

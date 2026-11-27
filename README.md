@@ -1,25 +1,25 @@
 # Antarin API
 
 Backend NestJS 11 untuk Antarin: pesan antar makanan & kirim barang (pelanggan, merchant, kurir, admin).
-Rencana kerja lengkap ada di [task.md](task.md).
+Rencana kerja lengkap ada di [docs/task.md](docs/task.md).
 
 ## Prasyarat
 
 - Node.js ≥ 22
 - pnpm 10 (`corepack enable`, versi dikunci lewat `packageManager` di `package.json`)
 - Docker Desktop (Redis lokal & Redis untuk test e2e)
-- Project **Neon** dengan branch `main` & `dev` (database dipakai langsung sejak development, tidak ada Postgres lokal)
+- Project **Neon** dengan branch `production` (default) & `dev` (database dipakai langsung sejak development, tidak ada Postgres lokal)
 
 ## Menyiapkan Neon (sekali)
 
-1. Buat project di Neon (region Singapore), lalu buat branch `dev` dari `main`.
+1. Buat project di Neon (region Singapore), lalu buat branch `dev` dari `production`.
 2. Di Console buat role `migrator`. Login sebagai `migrator` di SQL Editor dan jalankan
-   [prisma/sql/neon-roles.sql](prisma/sql/neon-roles.sql) di branch `main` (branch turunan ikut mewarisi);
+   [prisma/sql/neon-roles.sql](prisma/sql/neon-roles.sql) di branch `production` (branch turunan ikut mewarisi);
    set sandi `app_dev` & `analyst` secara manual.
 3. Ambil connection string branch `dev` (Console → Connect):
    - `DATABASE_URL` = **pooled** (host `-pooler`), role `app_dev`, `sslmode=require`
    - `DIRECT_URL` = **unpooled**, role `migrator`, `sslmode=require`
-4. Untuk CI: secret `NEON_API_KEY`, `NEON_MAIN_DIRECT_URL` dan variable `NEON_PROJECT_ID` di GitHub.
+4. Untuk CI: secret `NEON_API_KEY`, `NEON_PRODUCTION_DIRECT_URL` dan variable `NEON_PROJECT_ID` di GitHub.
 
 Connection string hanya disimpan di `.env` lokal & secret CI/deploy. Jika bocor: reset password role di Neon, lalu ganti env.
 
@@ -59,7 +59,7 @@ pnpm dev              # http://localhost:3000
   - CI: dibuat oleh `pnpm neon:branch create ci-<run-id>`, dikirim via `E2E_DATABASE_URL`/`E2E_DIRECT_URL`, dihapus setelah selesai.
   - Lokal: isi `NEON_API_KEY` + `NEON_PROJECT_ID` di `.env`; test membuat `ci-local-*` lalu menghapusnya.
   - Redis untuk e2e memakai Testcontainers (butuh Docker).
-- Migrasi ke branch `main` hanya dijalankan oleh CI setelah test lolos.
+- Migrasi ke branch `production` hanya dijalankan oleh CI setelah test lolos.
 
 ## Skrip
 
@@ -82,6 +82,10 @@ pnpm dev              # http://localhost:3000
 - Setiap respons membawa header `x-request-id` (dipakai juga di log) — sertakan saat melapor bug.
 - Daftar ber-pagination: `?page=1&limit=20` → `{ items, meta: { page, limit, total, totalPages } }`.
 - Uang selalu integer rupiah.
+- **Auth:** access token (JWT, 15 menit) di body → kirim sebagai `Authorization: Bearer …`. Refresh token **hanya** di cookie
+  `refresh_token` (httpOnly, Secure, SameSite=Lax, path `/api/v1/auth`) → FE memanggil `POST /api/v1/auth/refresh`
+  dengan `credentials: 'include'`. Refresh token dirotasi; token lama yang dipakai ulang mencabut semua sesi.
+- Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.
 
 ## Keamanan
 
@@ -91,4 +95,4 @@ pnpm dev              # http://localhost:3000
 
 ## Struktur
 
-Lihat bagian 2 di [task.md](task.md). Ringkas: `src/config` (env tervalidasi), `src/common` (filter, pipe, interceptor, DTO bersama), `src/infrastructure` (Prisma, Redis, …), `src/modules/<domain>` (satu module per domain), `test/e2e`.
+Lihat bagian 2 di [docs/task.md](docs/task.md). Ringkas: `src/config` (env tervalidasi), `src/common` (filter, pipe, interceptor, DTO bersama), `src/infrastructure` (Prisma, Redis, …), `src/modules/<domain>` (satu module per domain), `test/e2e`.

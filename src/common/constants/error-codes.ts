@@ -17,6 +17,61 @@ export const ErrorCode = {
   TOO_MANY_REQUESTS: 'TOO_MANY_REQUESTS',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
+
+  // ── Auth & akun (Fase 2) ──
+  /** 401 – email/sandi salah. details: { remainingAttempts } */
+  INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  /** 423 – terlalu banyak gagal login. details: { retryAfterSec } */
+  ACCOUNT_LOCKED: 'ACCOUNT_LOCKED',
+  /** 403 – layar 00a. details: { email (tersamar) } */
+  EMAIL_UNVERIFIED: 'EMAIL_UNVERIFIED',
+  /** 403 – role di form masuk tidak cocok dengan akun. details: { accountRole } */
+  ROLE_MISMATCH: 'ROLE_MISMATCH',
+  ACCOUNT_SUSPENDED: 'ACCOUNT_SUSPENDED',
+  EMAIL_TAKEN: 'EMAIL_TAKEN',
+  /** 401 – access token tidak ada/kedaluwarsa/dicabut. */
+  TOKEN_INVALID: 'TOKEN_INVALID',
+  /** 401 – refresh token tidak valid / kedaluwarsa. */
+  REFRESH_INVALID: 'REFRESH_INVALID',
+  /** 401 – refresh token lama dipakai ulang → semua sesi dicabut. */
+  REFRESH_REUSED: 'REFRESH_REUSED',
+  /** 400 – kode OTP salah. details: { remainingAttempts } */
+  OTP_INVALID: 'OTP_INVALID',
+  /** 400 – kode OTP kedaluwarsa / tidak ada. */
+  OTP_EXPIRED: 'OTP_EXPIRED',
+  /** 423 – 5x salah; minta kode baru. */
+  OTP_LOCKED: 'OTP_LOCKED',
+  /** 429 – kirim ulang terlalu cepat. details: { retryAfterSec } */
+  OTP_COOLDOWN: 'OTP_COOLDOWN',
+  /** 429 – kuota kirim OTP per email habis. details: { retryAfterSec } */
+  OTP_QUOTA_EXCEEDED: 'OTP_QUOTA_EXCEEDED',
+  RESET_TOKEN_INVALID: 'RESET_TOKEN_INVALID',
+  PASSWORD_INCORRECT: 'PASSWORD_INCORRECT',
+  PASSWORD_REUSED: 'PASSWORD_REUSED',
+  ALREADY_VERIFIED: 'ALREADY_VERIFIED',
+  /** 409 – DELETE /me ditolak. details: { reasons: string[] } */
+  ACCOUNT_DELETE_BLOCKED: 'ACCOUNT_DELETE_BLOCKED',
+  ADDRESS_LIMIT: 'ADDRESS_LIMIT',
+  BANK_ACCOUNT_LIMIT: 'BANK_ACCOUNT_LIMIT',
+  BANK_ACCOUNT_DUPLICATE: 'BANK_ACCOUNT_DUPLICATE',
+  INVALID_LOCATION: 'INVALID_LOCATION',
+
+  // ── Upload, mitra & katalog (Fase 3) ──
+  UPLOAD_INVALID: 'UPLOAD_INVALID',
+  UPLOAD_PURPOSE_FORBIDDEN: 'UPLOAD_PURPOSE_FORBIDDEN',
+  /** 401 – token pendaftaran mitra tidak valid/kedaluwarsa. */
+  REGISTRATION_TOKEN_INVALID: 'REGISTRATION_TOKEN_INVALID',
+  /** 409 – langkah pendaftaran tidak bisa diubah pada status ini. */
+  APPLICATION_NOT_EDITABLE: 'APPLICATION_NOT_EDITABLE',
+  /** 400 – data/dokumen wajib belum lengkap. details: { missing: string[] } */
+  APPLICATION_INCOMPLETE: 'APPLICATION_INCOMPLETE',
+  /** 409 – keputusan admin tidak konsisten (mis. setujui padahal ada item ditolak). */
+  REVIEW_INVALID: 'REVIEW_INVALID',
+  SHOP_NOT_FOUND: 'SHOP_NOT_FOUND',
+  /** 409 – warung tutup / di luar jam / belum aktif (dipakai checkout). details: { reason, nextOpenAt } */
+  SHOP_CLOSED: 'SHOP_CLOSED',
+  MENU_ITEM_UNAVAILABLE: 'MENU_ITEM_UNAVAILABLE',
+  MENU_CATEGORY_IN_USE: 'MENU_CATEGORY_IN_USE',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -32,6 +87,7 @@ export const DEFAULT_ERRORS: Record<number, { code: string; message: string }> =
   409: { code: ErrorCode.CONFLICT, message: 'Terjadi konflik data, coba lagi.' },
   413: { code: ErrorCode.PAYLOAD_TOO_LARGE, message: 'Ukuran data terlalu besar.' },
   415: { code: ErrorCode.UNSUPPORTED_MEDIA_TYPE, message: 'Format data tidak didukung.' },
+  423: { code: 'LOCKED', message: 'Sementara dikunci, coba lagi nanti.' },
   422: { code: ErrorCode.UNPROCESSABLE_ENTITY, message: 'Data tidak dapat diproses.' },
   429: {
     code: ErrorCode.TOO_MANY_REQUESTS,

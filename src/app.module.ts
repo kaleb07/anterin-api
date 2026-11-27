@@ -20,7 +20,20 @@ import {
 } from '@/config';
 import { PrismaModule } from '@/infrastructure/prisma/prisma.module';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
+import { CloudinaryModule } from '@/infrastructure/cloudinary/cloudinary.module';
+import { MailModule } from '@/infrastructure/mail/mail.module';
+import { QueueModule } from '@/infrastructure/queue/queue.module';
 import { RedisModule } from '@/infrastructure/redis/redis.module';
+import { AddressesModule } from '@/modules/addresses/addresses.module';
+import { AuditModule } from '@/modules/audit/audit.module';
+import { AuthModule } from '@/modules/auth/auth.module';
+import { BankAccountsModule } from '@/modules/bank-accounts/bank-accounts.module';
+import { CouriersModule } from '@/modules/couriers/couriers.module';
+import { PartnersModule } from '@/modules/partners/partners.module';
+import { ServiceAreasModule } from '@/modules/service-areas/service-areas.module';
+import { ShopsModule } from '@/modules/shops/shops.module';
+import { UploadsModule } from '@/modules/uploads/uploads.module';
+import { UsersModule } from '@/modules/users/users.module';
 import { HealthModule } from '@/health/health.module';
 
 @Module({
@@ -40,18 +53,32 @@ import { HealthModule } from '@/health/health.module';
     PrismaModule,
     RedisModule,
     ThrottlerModule.forRootAsync({
-      inject: [REDIS_CLIENT],
-      useFactory: (redis: Redis) => ({
-        // Default endpoint publik: 60/menit/IP. Endpoint sensitif (login, OTP) memakai @Throttle sendiri.
-        throttlers: [{ name: 'default', ttl: seconds(60), limit: 60 }],
+      inject: [REDIS_CLIENT, appConfig.KEY],
+      useFactory: (redis: Redis, cfg: AppConfig) => ({
+        // Global per IP (task: 60/menit). Batas login & OTP per email ada di modul auth (RateLimiterService).
+        throttlers: [{ name: 'default', ttl: seconds(60), limit: cfg.throttlePublicLimit }],
         storage: new ThrottlerStorageRedisService(redis),
       }),
     }),
+    QueueModule,
+    MailModule,
+    CloudinaryModule,
+    AuditModule,
     HealthModule,
+    UsersModule,
+    AuthModule,
+    AddressesModule,
+    BankAccountsModule,
+    UploadsModule,
+    ServiceAreasModule,
+    ShopsModule,
+    CouriersModule,
+    PartnersModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
+    // Didaftarkan sebelum AuthModule → dieksekusi sebelum JwtAuthGuard & RolesGuard.
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_INTERCEPTOR, useFactory: () => new TimeoutInterceptor() },
   ],

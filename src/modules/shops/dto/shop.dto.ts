@@ -1,0 +1,205 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { IsIndonesianPhone, IsTrimmedString } from '@/common/validators';
+import { ShopOperationalStatus } from '@/infrastructure/prisma/generated/enums';
+import { LatLngDto } from '@/modules/addresses/dto/address.dto';
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export class ShopHoursDto {
+  @ApiProperty({ minimum: 1, maximum: 7, description: '1 = Senin … 7 = Minggu', example: 1 })
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  dayOfWeek!: number;
+
+  @ApiProperty({ example: '08:00', description: 'WIB' })
+  @Matches(HHMM, { message: 'Format jam HH:mm.' })
+  open!: string;
+
+  @ApiProperty({
+    example: '21:00',
+    description: 'WIB. Lebih kecil dari `open` = tutup lewat tengah malam.',
+  })
+  @Matches(HHMM, { message: 'Format jam HH:mm.' })
+  close!: string;
+}
+
+export class ShopHoursListDto {
+  @ApiProperty({ type: [ShopHoursDto], description: 'Hari yang tidak dicantumkan = tutup' })
+  @IsArray()
+  @ArrayMaxSize(7)
+  @ValidateNested({ each: true })
+  @Type(() => ShopHoursDto)
+  hours!: ShopHoursDto[];
+}
+
+/** Layar 09 langkah 2 "Data warung" (juga dipakai perbaikan data saat NEEDS_FIX). */
+export class UpsertShopDto extends ShopHoursListDto {
+  @ApiProperty({ example: 'Bakmi Jaya' })
+  @IsTrimmedString(2, 60)
+  name!: string;
+
+  @ApiProperty({ example: ['mie-bakso'], description: 'Slug kategori, 1–3' })
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Pilih minimal 1 kategori.' })
+  @ArrayMaxSize(3, { message: 'Pilih hingga 3 kategori.' })
+  @ArrayUnique()
+  @IsString({ each: true })
+  categorySlugs!: string[];
+
+  @ApiProperty({ example: 'Jl. Dipatiukur No. 30, Coblong, Bandung' })
+  @IsTrimmedString(5, 255)
+  address!: string;
+
+  @ApiProperty({ type: LatLngDto })
+  @ValidateNested()
+  @Type(() => LatLngDto)
+  location!: LatLngDto;
+
+  @ApiPropertyOptional({ description: 'Nomor telepon warung (opsional)' })
+  @IsOptional()
+  @IsIndonesianPhone()
+  phone?: string;
+
+  @ApiPropertyOptional({ example: 'Bakmi rumahan sejak 1998.' })
+  @IsOptional()
+  @IsTrimmedString(0, 300)
+  description?: string;
+}
+
+/** M10 – merchant mengubah profil. Alamat/titik peta hanya lewat perbaikan pendaftaran (ditinjau admin). */
+export class UpdateShopProfileDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsTrimmedString(2, 60)
+  name?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(3)
+  @ArrayUnique()
+  @IsString({ each: true })
+  categorySlugs?: string[];
+
+  @IsOptional()
+  @IsIndonesianPhone()
+  phone?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsTrimmedString(0, 300)
+  description?: string;
+}
+
+export class UpdateShopStatusDto {
+  @ApiProperty({ enum: ShopOperationalStatus, description: 'Tombol Buka / Tutup / Istirahat' })
+  @IsEnum(ShopOperationalStatus)
+  opStatus!: ShopOperationalStatus;
+}
+
+const toNumber = ({ value }: { value: unknown }) =>
+  value === undefined || value === '' ? undefined : Number(value);
+const toBool = ({ value }: { value: unknown }) =>
+  value === true || value === 'true' || value === '1';
+
+/** Layar 02 – jelajahi warung terdekat. */
+export class ListShopsQueryDto {
+  @ApiProperty({ example: -6.8915 })
+  @Transform(toNumber)
+  @IsNumber()
+  @Min(-11.5)
+  @Max(6.5)
+  lat!: number;
+
+  @ApiProperty({ example: 107.6107 })
+  @Transform(toNumber)
+  @IsNumber()
+  @Min(94)
+  @Max(141.5)
+  lng!: number;
+
+  @ApiPropertyOptional({ default: 5, minimum: 0.5, maximum: 15, description: 'Radius km' })
+  @IsOptional()
+  @Transform(toNumber)
+  @IsNumber()
+  @Min(0.5)
+  @Max(15)
+  radiusKm: number = 5;
+
+  @ApiPropertyOptional({ example: 'mie-bakso' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  category?: string;
+
+  @ApiPropertyOptional({ enum: [3.5, 4, 4.5] })
+  @IsOptional()
+  @Transform(toNumber)
+  @IsIn([3.5, 4, 4.5])
+  minRating?: number;
+
+  @ApiPropertyOptional({ description: 'Cari nama warung atau menu' })
+  @IsOptional()
+  @IsTrimmedString(2, 60)
+  q?: string;
+
+  @ApiPropertyOptional({ description: 'Hanya warung favorit (wajib login)' })
+  @IsOptional()
+  @Transform(toBool)
+  @IsBoolean()
+  favorites?: boolean;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Transform(toNumber)
+  @IsInt()
+  @Min(1)
+  page: number = 1;
+
+  @ApiPropertyOptional({ default: 20, maximum: 50 })
+  @IsOptional()
+  @Transform(toNumber)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit: number = 20;
+}
+
+export class ShopDetailQueryDto {
+  @ApiPropertyOptional({ description: 'Posisi pelanggan untuk menghitung jarak' })
+  @IsOptional()
+  @Transform(toNumber)
+  @IsNumber()
+  @Min(-11.5)
+  @Max(6.5)
+  lat?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(toNumber)
+  @IsNumber()
+  @Min(94)
+  @Max(141.5)
+  lng?: number;
+}

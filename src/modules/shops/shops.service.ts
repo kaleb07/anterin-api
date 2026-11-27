@@ -1,0 +1,409 @@
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { ErrorCode } from '@/common/constants/error-codes';
+import { AppException } from '@/common/exceptions/app.exception';
+import { paginate } from '@/common/dto/pagination.dto';
+import { PrismaService } from '@/infrastructure/prisma/prisma.service';
+import type {
+  MenuItem,
+  Prisma,
+  Shop,
+  UploadedAsset,
+} from '@/infrastructure/prisma/generated/client';
+import type { ShopOperationalStatus } from '@/infrastructure/prisma/generated/enums';
+import { UploadsService } from '@/modules/uploads/uploads.service';
+import type {
+  ListShopsQueryDto,
+  ShopHoursDto,
+  UpdateShopProfileDto,
+  UpsertShopDto,
+} from './dto/shop.dto';
+import type {
+  MenuCategoryResponse,
+  MenuItemResponse,
+  MerchantShopResponse,
+  OpenStateResponse,
+  ShopDetailResponse,
+  ShopListResponse,
+} from './dto/shop.response';
+import { type DayHours, computeOpenState, formatHHmm, parseHHmm } from './opening-hours';
+import { ShopsRepository } from './shops.repository';
+
+const MAX_SCAN = 300;
+
+type ShopWithMedia = Shop & { banner: UploadedAsset | null };
+type ItemWithPhoto = MenuItem & { photo: UploadedAsset | null };
+
+const rating = (sum: number, count: number) => ({
+  average: count > 0 ? Math.round((sum / count) * 10) / 10 : null,
+  count,
+});
+
+@Injectable()
+export class ShopsService {
+  constructor(
+    private readonly repo: ShopsRepository,
+    private readonly prisma: PrismaService,
+    private readonly uploads: UploadsService,
+  ) {}
+
+  // ───────────── Validasi input bersama ─────────────
+
+  /** Jam buka: hari unik, buka ≠ tutup (tutup < buka = lewat tengah malam). */
+  toDayHours(hours: ShopHoursDto[]): DayHours[] {
+    const days = new Set<number>();
+    return hours.map((h, i) => {
+      const open = parseHHmm(h.open);
+      const close = parseHHmm(h.close);
+      if (days.has(h.dayOfWeek) || open === close) {
+        throw new AppException(
+          ErrorCode.VALIDATION_ERROR,
+          'Data yang dikirim tidak valid.',
+          HttpStatus.BAD_REQUEST,
+          [
+            {
+              field: `hours.${i}`,
+              messages: [
+                days.has(h.dayOfWeek) ? 'Hari ganda.' : 'Jam buka dan tutup tidak boleh sama.',
+              ],
+            },
+          ],
+        );
+      }
+      days.add(h.dayOfWeek);
+      return { dayOfWeek: h.dayOfWeek, openMinute: open, closeMinute: close };
+    });
+  }
+
+  async resolveCategoryIds(slugs: string[]): Promise<string[]> {
+    const ids = await this.repo.categoryIdsBySlugs(slugs);
+    if (ids.length !== slugs.length) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        'Data yang dikirim tidak valid.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'categorySlugs', messages: ['Kategori tidak dikenal.'] }],
+      );
+    }
+    return ids;
+  }
+
+  // ───────────── Dipakai modul partners (pendaftaran) & admin ─────────────
+
+  /** Buat/ubah data warung dari pendaftaran (langkah 2) — warung belum tampil (isActive=false). */
+  async upsertFromRegistration(ownerId: string, dto: UpsertShopDto): Promise<string> {
+    const hours = this.toDayHours(dto.hours);
+    const categoryIds = await this.resolveCategoryIds(dto.categorySlugs);
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.shop.findUnique({ where: { ownerId }, select: { id: true } });
+      const data = {
+        name: dto.name,
+        address: dto.address,
+        phone: dto.phone ?? null,
+        description: dto.description ?? null,
+      };
+      let shopId: string;
+      if (existing) {
+        shopId = existing.id;
+        await tx.shop.update({ where: { id: shopId }, data });
+        await this.repo.updateLocation(shopId, dto.location.lat, dto.location.lng, tx);
+      } else {
+        shopId = await this.repo.insert(ownerId, { ...data, ...dto.location }, tx);
+      }
+      await this.repo.setCategories(shopId, categoryIds, tx);
+      await this.repo.setHours(shopId, hours, tx);
+      return shopId;
+    });
+  }
+
+  async hasShop(ownerId: string): Promise<boolean> {
+    return (await this.prisma.shop.count({ where: { ownerId } })) > 0;
+  }
+
+  /** Persetujuan admin → warung tampil di aplikasi. */
+  async activate(ownerId: string, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.shop.update({ where: { ownerId }, data: { isActive: true } });
+  }
+
+  async namesByOwners(ownerIds: string[]): Promise<Map<string, string>> {
+    const rows = await this.prisma.shop.findMany({
+      where: { ownerId: { in: ownerIds } },
+      select: { ownerId: true, name: true },
+    });
+    return new Map(rows.map((r) => [r.ownerId, r.name]));
+  }
+
+  /** Ringkasan untuk layar admin A02. */
+  async summaryForOwner(ownerId: string) {
+    const shop = await this.prisma.shop.findUnique({
+      where: { ownerId },
+      include: { categories: { include: { category: true } }, hours: true },
+    });
+    if (!shop) return null;
+    return {
+      id: shop.id,
+      name: shop.name,
+      address: shop.address,
+      phone: shop.phone,
+      description: shop.description,
+      location: await this.repo.location(shop.id),
+      categories: shop.categories.map((c) => ({ slug: c.category.slug, name: c.category.name })),
+      hours: shop.hours.map((h) => this.hoursResponse(h)),
+    };
+  }
+
+  // ───────────── Merchant (M10) ─────────────
+
+  async getOwnedShopId(ownerId: string): Promise<string> {
+    const shop = await this.prisma.shop.findUnique({ where: { ownerId }, select: { id: true } });
+    if (!shop) {
+      throw new AppException(
+        ErrorCode.SHOP_NOT_FOUND,
+        'Data warung belum diisi.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return shop.id;
+  }
+
+  async getMerchantShop(ownerId: string): Promise<MerchantShopResponse> {
+    const shopId = await this.getOwnedShopId(ownerId);
+    const detail = await this.buildDetail(shopId, { includeUnavailable: true });
+    const shop = await this.prisma.shop.findUniqueOrThrow({ where: { id: shopId } });
+    return { ...detail, isActive: shop.isActive, opStatus: shop.opStatus };
+  }
+
+  async updateProfile(ownerId: string, dto: UpdateShopProfileDto): Promise<MerchantShopResponse> {
+    const shopId = await this.getOwnedShopId(ownerId);
+    const categoryIds = dto.categorySlugs ? await this.resolveCategoryIds(dto.categorySlugs) : null;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.shop.update({
+        where: { id: shopId },
+        data: { name: dto.name, phone: dto.phone, description: dto.description },
+      });
+      if (categoryIds) await this.repo.setCategories(shopId, categoryIds, tx);
+    });
+    return this.getMerchantShop(ownerId);
+  }
+
+  async setHours(ownerId: string, hours: ShopHoursDto[]): Promise<MerchantShopResponse> {
+    const shopId = await this.getOwnedShopId(ownerId);
+    const dayHours = this.toDayHours(hours);
+    await this.prisma.$transaction((tx) => this.repo.setHours(shopId, dayHours, tx));
+    return this.getMerchantShop(ownerId);
+  }
+
+  async setStatus(ownerId: string, opStatus: ShopOperationalStatus): Promise<MerchantShopResponse> {
+    const shopId = await this.getOwnedShopId(ownerId);
+    await this.prisma.shop.update({ where: { id: shopId }, data: { opStatus } });
+    return this.getMerchantShop(ownerId);
+  }
+
+  async setBanner(ownerId: string, publicId: string): Promise<MerchantShopResponse> {
+    const shopId = await this.getOwnedShopId(ownerId);
+    const { asset, resource } = await this.uploads.verify(ownerId, 'SHOP_BANNER', publicId);
+    await this.prisma.$transaction(async (tx) => {
+      const old = await tx.shop.findUniqueOrThrow({
+        where: { id: shopId },
+        select: { bannerAssetId: true },
+      });
+      await this.uploads.markAttached(asset, resource, tx);
+      await tx.shop.update({ where: { id: shopId }, data: { bannerAssetId: asset.id } });
+      await this.uploads.release(old.bannerAssetId, tx);
+    });
+    return this.getMerchantShop(ownerId);
+  }
+
+  // ───────────── Publik (02, 03, 03b) ─────────────
+
+  async list(query: ListShopsQueryDto, userId?: string): Promise<ShopListResponse> {
+    if (query.favorites && !userId) {
+      throw new AppException(
+        ErrorCode.UNAUTHORIZED,
+        'Masuk untuk melihat favorit.',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+    const rows = await this.repo.searchNearby({
+      lat: query.lat,
+      lng: query.lng,
+      radiusM: query.radiusKm * 1000,
+      categorySlug: query.category,
+      minRating: query.minRating,
+      q: query.q,
+      favoritesOf: query.favorites ? userId : undefined,
+      limit: MAX_SCAN,
+    });
+    const ids = rows.map((r) => r.id);
+    const [hours, categories, favorites] = await Promise.all([
+      this.repo.hoursFor(ids),
+      this.repo.categoriesFor(ids),
+      userId ? this.repo.favoriteIds(userId, ids) : Promise.resolve(new Set<string>()),
+    ]);
+    const now = new Date();
+    const items = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      categories: categories.get(r.id) ?? [],
+      distanceKm: Math.round(Number(r.distance_m) / 100) / 10,
+      rating: rating(r.rating_sum, r.rating_count),
+      bannerUrl: this.uploads.publicUrl(
+        r.banner_public_id ? { publicId: r.banner_public_id, version: r.banner_version } : null,
+        640,
+      ),
+      openState: computeOpenState(
+        { isActive: r.is_active, opStatus: r.op_status },
+        hours.filter((h) => h.shopId === r.id),
+        now,
+      ),
+      isFavorite: favorites.has(r.id),
+    }));
+    // Warung buka lebih dulu, lalu yang terdekat.
+    items.sort(
+      (a, b) =>
+        Number(b.openState.isOpen) - Number(a.openState.isOpen) || a.distanceKm - b.distanceKm,
+    );
+    const start = (query.page - 1) * query.limit;
+    return {
+      ...paginate(items.slice(start, start + query.limit), items.length, query),
+      openCount: items.filter((i) => i.openState.isOpen).length,
+    };
+  }
+
+  async detail(
+    shopId: string,
+    at?: { lat?: number; lng?: number },
+    userId?: string,
+  ): Promise<ShopDetailResponse> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      select: { isActive: true },
+    });
+    // Warung belum aktif tidak boleh terlihat publik (tidak dibedakan dari "tidak ada").
+    if (!shop?.isActive) throw new NotFoundException();
+    const detail = await this.buildDetail(shopId, { includeUnavailable: true });
+    const [distance, favorites] = await Promise.all([
+      at?.lat !== undefined && at.lng !== undefined
+        ? this.repo.distanceM(shopId, at.lat, at.lng)
+        : null,
+      userId ? this.repo.favoriteIds(userId, [shopId]) : new Set<string>(),
+    ]);
+    return {
+      ...detail,
+      distanceKm: distance === null ? null : Math.round(distance / 100) / 10,
+      isFavorite: favorites.has(shopId),
+    };
+  }
+
+  /**
+   * Validasi checkout (Fase 6): warung aktif & buka sekarang, item ada di warung itu & tersedia.
+   * AC Fase 3: warung tutup tidak bisa dipesan.
+   */
+  async assertOrderable(shopId: string, itemIds: string[], at: Date = new Date()): Promise<void> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      include: { hours: true },
+    });
+    if (!shop) throw new NotFoundException();
+    const state = computeOpenState(shop, shop.hours, at);
+    if (!state.isOpen) {
+      throw new AppException(ErrorCode.SHOP_CLOSED, 'Warung sedang tutup.', HttpStatus.CONFLICT, {
+        reason: state.reason,
+        nextOpenAt: state.nextOpenAt,
+      });
+    }
+    const items = await this.prisma.menuItem.findMany({
+      where: { id: { in: itemIds }, shopId, deletedAt: null },
+      select: { id: true, isAvailable: true },
+    });
+    const unavailable = itemIds.filter((id) => !items.find((i) => i.id === id && i.isAvailable));
+    if (unavailable.length) {
+      throw new AppException(
+        ErrorCode.MENU_ITEM_UNAVAILABLE,
+        'Ada menu yang sudah habis.',
+        HttpStatus.CONFLICT,
+        {
+          itemIds: unavailable,
+        },
+      );
+    }
+  }
+
+  // ───────────── Pembentuk respons ─────────────
+
+  openState(shop: Pick<Shop, 'isActive' | 'opStatus'>, hours: DayHours[]): OpenStateResponse {
+    return computeOpenState(shop, hours);
+  }
+
+  menuItemResponse(i: ItemWithPhoto): MenuItemResponse {
+    return {
+      id: i.id,
+      categoryId: i.categoryId,
+      name: i.name,
+      description: i.description,
+      price: i.price,
+      photoUrl: this.uploads.publicUrl(i.photo, 480),
+      isAvailable: i.isAvailable,
+      isRecommended: i.isRecommended,
+      sortOrder: i.sortOrder,
+    };
+  }
+
+  private hoursResponse(h: DayHours) {
+    return {
+      dayOfWeek: h.dayOfWeek,
+      open: formatHHmm(h.openMinute),
+      close: formatHHmm(h.closeMinute),
+    };
+  }
+
+  private async buildDetail(
+    shopId: string,
+    _opts: { includeUnavailable: boolean },
+  ): Promise<
+    Omit<ShopDetailResponse, 'distanceKm' | 'isFavorite'> & { distanceKm: null; isFavorite: false }
+  > {
+    const shop: ShopWithMedia & {
+      hours: DayHours[];
+      categories: { category: { slug: string; name: string } }[];
+      menuCategories: { id: string; name: string; sortOrder: number }[];
+      menuItems: ItemWithPhoto[];
+    } = await this.prisma.shop.findUniqueOrThrow({
+      where: { id: shopId },
+      include: {
+        banner: true,
+        hours: { orderBy: { dayOfWeek: 'asc' } },
+        categories: { include: { category: true }, orderBy: { category: { sortOrder: 'asc' } } },
+        menuCategories: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
+        menuItems: {
+          where: { deletedAt: null },
+          include: { photo: true },
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        },
+      },
+    });
+    const items = shop.menuItems.map((i) => this.menuItemResponse(i));
+    const menu: MenuCategoryResponse[] = shop.menuCategories.map((c) => ({
+      id: c.id,
+      name: c.name,
+      sortOrder: c.sortOrder,
+      items: items.filter((i) => i.categoryId === c.id),
+    }));
+    return {
+      id: shop.id,
+      name: shop.name,
+      description: shop.description,
+      phone: shop.phone,
+      address: shop.address,
+      location: await this.repo.location(shop.id),
+      categories: shop.categories.map((c) => ({ slug: c.category.slug, name: c.category.name })),
+      hours: shop.hours.map((h) => this.hoursResponse(h)),
+      rating: rating(shop.ratingSum, shop.ratingCount),
+      bannerUrl: this.uploads.publicUrl(shop.banner, 960),
+      openState: computeOpenState(shop, shop.hours),
+      recommended: items.filter((i) => i.isRecommended),
+      menu,
+      distanceKm: null,
+      isFavorite: false,
+    };
+  }
+}

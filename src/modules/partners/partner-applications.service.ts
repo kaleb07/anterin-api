@@ -1,0 +1,371 @@
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { ErrorCode } from '@/common/constants/error-codes';
+import { AppException } from '@/common/exceptions/app.exception';
+import { isPrismaKnownError } from '@/common/filters/prisma-error.mapper';
+import { PrismaService } from '@/infrastructure/prisma/prisma.service';
+import type {
+  ApplicationItem,
+  PartnerApplication,
+  Prisma,
+  UploadedAsset,
+} from '@/infrastructure/prisma/generated/client';
+import type { ApplicationItemKind } from '@/infrastructure/prisma/generated/enums';
+import type { OtpSentResponse } from '@/modules/auth/dto/auth.response';
+import { AuthService } from '@/modules/auth/auth.service';
+import { PasswordService } from '@/modules/auth/password.service';
+import type { CreateBankAccountDto } from '@/modules/bank-accounts/bank-accounts.dto';
+import { BankAccountsService } from '@/modules/bank-accounts/bank-accounts.service';
+import type { WorkAreasDto } from '@/modules/couriers/work-areas.dto';
+import { WorkAreasService } from '@/modules/couriers/work-areas.service';
+import type { UpsertShopDto } from '@/modules/shops/dto/shop.dto';
+import { ShopsService } from '@/modules/shops/shops.service';
+import { UploadsService } from '@/modules/uploads/uploads.service';
+import { UsersService } from '@/modules/users/users.service';
+import type {
+  PartnerApplicationResponse,
+  StartPartnerRegistrationDto,
+  StartPartnerRegistrationResponse,
+  VehicleDto,
+} from './dto/partner.dto';
+import { DOCUMENT_KINDS, ITEM_LABELS, PARTNER_KINDS, allowedKinds } from './partner-items';
+import { RegistrationTokenService } from './registration-token.service';
+
+type AppWithItems = PartnerApplication & {
+  items: (ApplicationItem & { asset: UploadedAsset | null })[];
+};
+
+/**
+ * Pendaftaran mitra (09/10) & status (M14/M15/K10/K11).
+ * Aturan edit: DRAFT → semua item; NEEDS_FIX → hanya item yang ditandai admin (lalu kembali
+ * PENDING); REVIEW/ACTIVE → terkunci.
+ */
+@Injectable()
+export class PartnerApplicationsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly users: UsersService,
+    private readonly passwords: PasswordService,
+    private readonly auth: AuthService,
+    private readonly regTokens: RegistrationTokenService,
+    private readonly shops: ShopsService,
+    private readonly bankAccounts: BankAccountsService,
+    private readonly workAreas: WorkAreasService,
+    private readonly uploads: UploadsService,
+  ) {}
+
+  /** Langkah 1: akun draft (UNVERIFIED) + token pendaftaran 24 jam. OTP dikirim saat submit. */
+  async start(dto: StartPartnerRegistrationDto): Promise<StartPartnerRegistrationResponse> {
+    if (await this.users.emailExists(dto.email)) throw this.emailTaken();
+    const passwordHash = await this.passwords.hash(dto.password);
+    try {
+      const app = await this.prisma.$transaction(async (tx) => {
+        const user = await this.users.create(
+          { role: dto.type, name: dto.name, email: dto.email, phone: dto.phone, passwordHash },
+          tx,
+        );
+        return tx.partnerApplication.create({ data: { userId: user.id, type: dto.type } });
+      });
+      const { token, expiresAt } = await this.regTokens.issue(app.userId);
+      return { registrationToken: token, expiresAt, applicationId: app.id };
+    } catch (err) {
+      if (isPrismaKnownError(err) && err.code === 'P2002') throw this.emailTaken();
+      throw err;
+    }
+  }
+
+  async get(userId: string): Promise<PartnerApplicationResponse> {
+    return this.toResponse(await this.load(userId), { includeDocumentUrls: true });
+  }
+
+  /** Langkah 2 merchant – data warung (SHOP_DATA + SHOP_LOCATION). */
+  async saveShop(userId: string, dto: UpsertShopDto): Promise<PartnerApplicationResponse> {
+    const app = await this.load(userId);
+    this.assertType(app, 'MERCHANT');
+    this.assertEditable(app, ['SHOP_DATA', 'SHOP_LOCATION']);
+    await this.shops.upsertFromRegistration(userId, dto);
+    await this.markProvided(app, ['SHOP_DATA', 'SHOP_LOCATION']);
+    return this.get(userId);
+  }
+
+  /** Langkah 2 kurir – kendaraan. */
+  async saveVehicle(userId: string, dto: VehicleDto): Promise<PartnerApplicationResponse> {
+    const app = await this.load(userId);
+    this.assertType(app, 'COURIER');
+    this.assertEditable(app, ['VEHICLE_DATA']);
+    await this.prisma.partnerApplication.update({
+      where: { id: app.id },
+      data: {
+        vehicleType: dto.vehicleType,
+        vehicleBrand: dto.brand,
+        vehicleYear: dto.year,
+        vehiclePlate: dto.plate,
+        vehicleColor: dto.color,
+      },
+    });
+    await this.markProvided(app, ['VEHICLE_DATA']);
+    return this.get(userId);
+  }
+
+  /**
+   * Langkah 3 kurir (10b) – wilayah kerja. Bukan item yang dinilai admin; setelah daftar
+   * diganti lewat PUT /courier/work-areas kapan saja.
+   */
+  async saveWorkAreas(userId: string, dto: WorkAreasDto): Promise<PartnerApplicationResponse> {
+    const app = await this.load(userId);
+    this.assertType(app, 'COURIER');
+    await this.workAreas.set(userId, dto);
+    return this.get(userId);
+  }
+
+  /** Langkah 3 – dokumen (publicId hasil unggah purpose PARTNER_DOCUMENT). */
+  async saveDocument(
+    userId: string,
+    kind: ApplicationItemKind,
+    publicId: string,
+  ): Promise<PartnerApplicationResponse> {
+    const app = await this.load(userId);
+    if (!DOCUMENT_KINDS.has(kind) || !allowedKinds(app.type).includes(kind)) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        'Data yang dikirim tidak valid.',
+        HttpStatus.BAD_REQUEST,
+        [
+          {
+            field: 'kind',
+            messages: ['Dokumen ini tidak diperlukan untuk jenis pendaftaran ini.'],
+          },
+        ],
+      );
+    }
+    this.assertEditable(app, [kind]);
+    const { asset, resource } = await this.uploads.verify(userId, 'PARTNER_DOCUMENT', publicId);
+    await this.prisma.$transaction(async (tx) => {
+      const old = app.items.find((i) => i.kind === kind);
+      await this.uploads.markAttached(asset, resource, tx);
+      await tx.applicationItem.upsert({
+        where: { applicationId_kind: { applicationId: app.id, kind } },
+        create: { applicationId: app.id, kind, assetId: asset.id },
+        update: { assetId: asset.id, status: 'PENDING', reason: null, reviewedAt: null },
+      });
+      if (old?.assetId) await this.uploads.release(old.assetId, tx);
+    });
+    return this.get(userId);
+  }
+
+  /** Langkah 4 – rekening pencairan (satu rekening utama; nama pemilik = nama akun). */
+  async saveBankAccount(
+    userId: string,
+    dto: CreateBankAccountDto,
+  ): Promise<PartnerApplicationResponse> {
+    const app = await this.load(userId);
+    this.assertEditable(app, ['BANK_ACCOUNT']);
+    const existing = await this.bankAccounts.list(userId);
+    for (const acc of existing) await this.bankAccounts.remove(userId, acc.id);
+    await this.bankAccounts.create(userId, dto);
+    await this.markProvided(app, ['BANK_ACCOUNT']);
+    return this.get(userId);
+  }
+
+  /** "Daftar & kirim kode": cek kelengkapan → REVIEW → OTP verifikasi email. */
+  async submit(userId: string): Promise<OtpSentResponse> {
+    const app = await this.load(userId);
+    if (app.status !== 'DRAFT') throw this.notEditable();
+    await this.assertComplete(app);
+    const user = await this.users.getActive(userId);
+    await this.prisma.partnerApplication.update({
+      where: { id: app.id },
+      data: { status: 'REVIEW', submittedAt: new Date() },
+    });
+    await this.regTokens.revokeForUser(userId);
+    return this.auth.sendVerificationOtp(user);
+  }
+
+  /** M15/K11 "Kirim ulang untuk ditinjau": semua item yang ditandai harus sudah diperbaiki. */
+  async resubmit(userId: string): Promise<PartnerApplicationResponse> {
+    const app = await this.load(userId);
+    if (app.status !== 'NEEDS_FIX') throw this.notEditable();
+    const pendingFix = app.items.filter((i) => i.status === 'NEEDS_FIX').map((i) => i.kind);
+    if (pendingFix.length) {
+      throw new AppException(
+        ErrorCode.APPLICATION_INCOMPLETE,
+        'Masih ada data yang perlu diperbaiki.',
+        HttpStatus.BAD_REQUEST,
+        { missing: pendingFix },
+      );
+    }
+    await this.assertComplete(app);
+    await this.prisma.partnerApplication.update({
+      where: { id: app.id },
+      data: { status: 'REVIEW' },
+    });
+    return this.get(userId);
+  }
+
+  /** Untuk job pembersih: draft > 24 jam yang tidak pernah dikirim. */
+  async purgeAbandonedDrafts(olderThan: Date): Promise<number> {
+    const drafts = await this.prisma.partnerApplication.findMany({
+      where: { status: 'DRAFT', createdAt: { lt: olderThan }, user: { status: 'UNVERIFIED' } },
+      select: { userId: true },
+      take: 200,
+    });
+    for (const { userId } of drafts) {
+      await this.prisma.$transaction(async (tx) => {
+        await this.uploads.releaseAllForOwner(userId, tx);
+        await this.users.hardDelete(userId, tx);
+      });
+    }
+    return drafts.length;
+  }
+
+  // ───────────── Respons ─────────────
+
+  async toResponse(
+    app: AppWithItems,
+    opts: { includeDocumentUrls: boolean },
+  ): Promise<PartnerApplicationResponse> {
+    const rule = PARTNER_KINDS[app.type];
+    const user = await this.users.findById(app.userId);
+    const [shop, bank, work] = await Promise.all([
+      app.type === 'MERCHANT' ? this.shops.summaryForOwner(app.userId) : null,
+      this.bankAccounts.list(app.userId),
+      app.type === 'COURIER' ? this.workAreas.get(app.userId) : null,
+    ]);
+    const areaRef = (id: string) => {
+      const a = work?.areas.find((x) => x.id === id);
+      return { id, name: a?.name ?? '' };
+    };
+    const byKind = new Map(app.items.map((i) => [i.kind, i]));
+    const items = allowedKinds(app.type).map((kind) => {
+      const item = byKind.get(kind);
+      const provided = DOCUMENT_KINDS.has(kind) ? !!item?.assetId : !!item;
+      return {
+        kind,
+        label: kind === 'KTP' && app.type === 'MERCHANT' ? 'Foto KTP pemilik' : ITEM_LABELS[kind],
+        status: item?.status ?? 'PENDING',
+        reason: item?.reason ?? null,
+        required: rule.required.includes(kind),
+        provided,
+        editable: this.isEditable(app, kind),
+        documentUrl:
+          opts.includeDocumentUrls && item?.asset ? this.uploads.privateUrl(item.asset) : null,
+      };
+    });
+    return {
+      id: app.id,
+      type: app.type,
+      status: app.status,
+      submittedAt: app.submittedAt,
+      emailVerifiedAt: user?.emailVerifiedAt ?? null,
+      reviewedAt: app.reviewedAt,
+      items,
+      missing: [
+        ...items.filter((i) => i.required && !i.provided).map((i) => i.kind),
+        ...(work && !work.primaryAreaId ? ['WORK_AREA' as const] : []),
+      ],
+      shop,
+      vehicle:
+        app.type === 'COURIER' && app.vehicleType
+          ? {
+              vehicleType: app.vehicleType,
+              brand: app.vehicleBrand ?? '',
+              year: app.vehicleYear ?? 0,
+              plate: app.vehiclePlate ?? '',
+              color: app.vehicleColor ?? '',
+            }
+          : null,
+      workAreas: work
+        ? {
+            primary: work.primaryAreaId ? areaRef(work.primaryAreaId) : null,
+            additional: work.additionalAreaIds.map(areaRef),
+          }
+        : null,
+      bankAccount: bank.find((b) => b.isPrimary) ?? null,
+    };
+  }
+
+  async load(userId: string): Promise<AppWithItems> {
+    const app = await this.prisma.partnerApplication.findUnique({
+      where: { userId },
+      include: { items: { include: { asset: true } } },
+    });
+    if (!app) throw new NotFoundException();
+    return app;
+  }
+
+  // ───────────── Aturan ─────────────
+
+  isEditable(
+    app: Pick<PartnerApplication, 'status'> & { items: ApplicationItem[] },
+    kind: ApplicationItemKind,
+  ): boolean {
+    if (app.status === 'DRAFT') return true;
+    if (app.status !== 'NEEDS_FIX') return false;
+    return app.items.some((i) => i.kind === kind && i.status === 'NEEDS_FIX');
+  }
+
+  private assertEditable(app: AppWithItems, kinds: ApplicationItemKind[]): void {
+    if (!kinds.some((k) => this.isEditable(app, k))) throw this.notEditable();
+  }
+
+  private assertType(app: PartnerApplication, type: 'MERCHANT' | 'COURIER'): void {
+    if (app.type !== type) {
+      throw new AppException(
+        ErrorCode.FORBIDDEN,
+        'Langkah ini bukan untuk jenis pendaftaranmu.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  private async assertComplete(app: AppWithItems): Promise<void> {
+    const byKind = new Map(app.items.map((i) => [i.kind, i]));
+    const missing: string[] = PARTNER_KINDS[app.type].required.filter((k) => {
+      const item = byKind.get(k);
+      return DOCUMENT_KINDS.has(k) ? !item?.assetId : !item;
+    });
+    if (app.type === 'COURIER' && !(await this.workAreas.hasPrimary(app.userId))) {
+      missing.push('WORK_AREA');
+    }
+    if (missing.length) {
+      throw new AppException(
+        ErrorCode.APPLICATION_INCOMPLETE,
+        'Lengkapi data & dokumen wajib terlebih dahulu.',
+        HttpStatus.BAD_REQUEST,
+        { missing },
+      );
+    }
+  }
+
+  /** Data non-berkas ditandai terisi; bila sebelumnya NEEDS_FIX → kembali PENDING. */
+  private async markProvided(
+    app: AppWithItems,
+    kinds: ApplicationItemKind[],
+    tx: Prisma.TransactionClient = this.prisma,
+  ) {
+    for (const kind of kinds) {
+      const current = app.items.find((i) => i.kind === kind);
+      if (current && app.status === 'NEEDS_FIX' && current.status !== 'NEEDS_FIX') continue;
+      await tx.applicationItem.upsert({
+        where: { applicationId_kind: { applicationId: app.id, kind } },
+        create: { applicationId: app.id, kind },
+        update: { status: 'PENDING', reason: null, reviewedAt: null },
+      });
+    }
+  }
+
+  private notEditable(): AppException {
+    return new AppException(
+      ErrorCode.APPLICATION_NOT_EDITABLE,
+      'Data pendaftaran tidak bisa diubah pada tahap ini.',
+      HttpStatus.CONFLICT,
+    );
+  }
+
+  private emailTaken(): AppException {
+    return new AppException(
+      ErrorCode.EMAIL_TAKEN,
+      'Email sudah terdaftar. Silakan masuk.',
+      HttpStatus.CONFLICT,
+    );
+  }
+}

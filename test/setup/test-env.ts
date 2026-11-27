@@ -6,6 +6,8 @@ export function baseTestEnv(): Record<string, string> {
     NODE_ENV: 'test',
     LOG_LEVEL: 'silent',
     PORT: '0',
+    // Semua request e2e dari IP yang sama; batas login/OTP per email tetap aktif.
+    THROTTLE_PUBLIC_LIMIT: '10000',
     CORS_ORIGINS: 'http://localhost:5173',
     APP_WEB_URL: 'http://localhost:5173',
     JWT_ACCESS_SECRET: randomBytes(48).toString('base64url'),
@@ -13,6 +15,9 @@ export function baseTestEnv(): Record<string, string> {
     OTP_HMAC_SECRET: randomBytes(48).toString('base64url'),
     ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     GOOGLE_MAPS_SERVER_KEY: '',
-    // Cloudinary & Brevo kosong = integrasi nonaktif (di-mock per test bila perlu).
+    // Cloudinary: kredensial palsu (Admin API diganti FakeCloudinary). Brevo kosong (MailCapture).
+    CLOUDINARY_CLOUD_NAME: 'test-cloud',
+    CLOUDINARY_API_KEY: '000000000000000',
+    CLOUDINARY_API_SECRET: randomBytes(20).toString('hex'),
   };
 }

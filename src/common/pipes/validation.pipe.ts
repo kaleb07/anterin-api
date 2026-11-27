@@ -12,7 +12,7 @@ export function flattenValidationErrors(errors: ValidationError[], parent = ''):
   return errors.flatMap((e) => {
     const field = parent ? `${parent}.${e.property}` : e.property;
     const own: FieldError[] = e.constraints
-      ? [{ field, messages: Object.values(e.constraints) }]
+      ? [{ field, messages: [...new Set(Object.values(e.constraints))] }]
       : [];
     return [...own, ...flattenValidationErrors(e.children ?? [], field)];
   });

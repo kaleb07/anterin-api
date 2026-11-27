@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Pemisahan role Neon (task.md bagian 0b). Jalankan SEKALI per branch induk
--- (`main`, lalu `dev` — branch turunan ikut mewarisi role & grant).
+-- (`production`, lalu `dev` — branch turunan ikut mewarisi role & grant).
 --
 -- 1. Buat role `migrator` lewat Neon Console/API (role dari Console menjadi anggota
 --    neon_superuser → boleh DDL & CREATE EXTENSION). Pakai untuk DIRECT_URL di CI/migrate.

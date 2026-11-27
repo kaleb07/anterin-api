@@ -3,7 +3,7 @@ name: CI
 # Secret & variable repo yang dibutuhkan:
 #   secrets.NEON_API_KEY          – buat/hapus branch ci-* (job e2e)
 #   vars.NEON_PROJECT_ID          – id project Neon
-#   secrets.NEON_MAIN_DIRECT_URL  – koneksi unpooled role `migrator` ke branch `main` (job migrate)
+#   secrets.NEON_PRODUCTION_DIRECT_URL  – koneksi unpooled role `migrator` ke branch `production` (job migrate)
 
 on:
   push:
@@ -67,8 +67,8 @@ jobs:
         if: always()
         run: pnpm neon:branch delete "$NEON_BRANCH"
 
-  migrate-main:
-    name: Migrasi ke Neon main
+  migrate-production:
+    name: Migrasi ke Neon production
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [check, e2e]
     runs-on: ubuntu-latest
@@ -82,7 +82,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: prisma migrate deploy (main)
+      - name: prisma migrate deploy (production)
         env:
-          DIRECT_URL: ${{ secrets.NEON_MAIN_DIRECT_URL }}
+          DIRECT_URL: ${{ secrets.NEON_PRODUCTION_DIRECT_URL }}
         run: pnpm db:deploy
