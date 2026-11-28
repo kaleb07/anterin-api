@@ -1,6 +1,8 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Queue } from 'bullmq';
+import { JOB_STATUS_EVENT, type JobStatusEvent } from '@/common/events/job-events';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
@@ -72,6 +74,7 @@ export class OrdersService {
     private readonly promos: PromoRedemptionsService,
     private readonly settings: SettingsService,
     @InjectQueue(QueueName.ORDERS) private readonly queue: Queue<OrderJob>,
+    private readonly events: EventEmitter2,
   ) {}
 
   // ───────────── Checkout (04b) ─────────────
@@ -240,6 +243,7 @@ export class OrdersService {
         removeOnFail: 100,
       },
     );
+    this.emit(order, null);
     return order;
   }
 
@@ -331,7 +335,7 @@ export class OrdersService {
         HttpStatus.BAD_REQUEST,
       );
     }
-    return this.prisma.$transaction(async (tx) => {
+    const assigned = await this.prisma.$transaction(async (tx) => {
       const r = await tx.order.updateMany({
         where: { id: orderId, courierId: null, status: { in: [...COURIER_ASSIGNABLE] } },
         data: { courierId, courierAssignedAt: new Date() },
@@ -350,8 +354,10 @@ export class OrdersService {
           note: `COURIER_ASSIGNED:${courierId}`,
         },
       });
-      return order;
+      return { ...order, courierId };
     });
+    this.emit(assigned, assigned.status, true);
+    return assigned;
   }
 
   /** Merchant menutup banner pembatalan (M01). */
@@ -430,7 +436,23 @@ export class OrdersService {
         this.logger.warn(`Gagal menghapus job batal otomatis ${id}: ${String(e)}`);
       });
     }
+    this.emit(updated, order.status);
     return updated;
+  }
+
+  private emit(o: Order, prevStatus: string | null, courierAssigned = false): void {
+    const event: JobStatusEvent = {
+      type: 'FOOD',
+      id: o.id,
+      code: o.code,
+      status: o.status,
+      prevStatus,
+      courierId: o.courierId,
+      customerId: o.customerId,
+      courierAssigned,
+      at: new Date(),
+    };
+    this.events.emit(JOB_STATUS_EVENT, event);
   }
 
   /** Refund penuh: ditahan → tersedia, kuota promo dikembalikan. */

@@ -24,6 +24,19 @@ import { ACTIVE_STATUSES, CANCELLED_STATUSES, canCustomerCancel } from './order-
 import type { ActorRef } from './orders.service';
 
 type OrderWithItems = Order & { items: OrderItem[] };
+
+/** Pekerjaan aktif kurir untuk tracking (siaran lokasi, ETA, jejak). */
+export interface CourierJob {
+  type: 'FOOD' | 'PARCEL';
+  id: string;
+  code: string;
+  status: string;
+  /** Tujuan berikutnya untuk ETA: titik jemput sebelum diambil, lalu titik antar. */
+  target: 'PICKUP' | 'DROP';
+  pickup: { lat: number; lng: number };
+  drop: { lat: number; lng: number };
+}
+
 const withItems = { items: { orderBy: { id: 'asc' } } } satisfies Prisma.OrderInclude;
 
 const CUSTOMER_TAB: Record<(typeof CUSTOMER_TABS)[number], OrderStatus[]> = {
@@ -284,6 +297,59 @@ export class OrdersQueryService implements OnModuleInit {
       select: { id: true },
     });
     return rows.map((r) => r.id);
+  }
+
+  /** Kurir (dari daftar) yang sedang membawa pesanan aktif — tidak ditawari order lain. */
+  async busyCourierIds(ids: string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const rows = await this.prisma.order.findMany({
+      where: {
+        courierId: { in: ids },
+        status: { in: ['ACCEPTED', 'COOKING', 'READY', 'PICKED_UP'] },
+      },
+      select: { courierId: true },
+      distinct: ['courierId'],
+    });
+    return new Set(rows.map((r) => r.courierId!));
+  }
+
+  /** Pesanan yang sedang dibawa/dijemput kurir. */
+  async activeForCourier(courierId: string): Promise<CourierJob[]> {
+    const rows = await this.prisma.order.findMany({
+      where: { courierId, status: { in: ['ACCEPTED', 'COOKING', 'READY', 'PICKED_UP'] } },
+      select: {
+        id: true,
+        code: true,
+        status: true,
+        shopId: true,
+        deliveryLat: true,
+        deliveryLng: true,
+      },
+    });
+    return Promise.all(
+      rows.map(async (o) => ({
+        type: 'FOOD' as const,
+        id: o.id,
+        code: o.code,
+        status: o.status,
+        target: o.status === 'PICKED_UP' ? ('DROP' as const) : ('PICKUP' as const),
+        pickup: (await this.shops.pickupInfo(o.shopId)).location,
+        drop: { lat: o.deliveryLat, lng: o.deliveryLng },
+      })),
+    );
+  }
+
+  /** Siapa boleh berlangganan room tracking pesanan: pelanggan, warung, kurir yang ditugaskan. */
+  async canWatch(user: { id: string; role: string }, id: string): Promise<boolean> {
+    const o = await this.prisma.order.findUnique({
+      where: { id },
+      select: { customerId: true, courierId: true, shopId: true },
+    });
+    if (!o) return false;
+    if (o.customerId === user.id || o.courierId === user.id) return true;
+    if (user.role !== 'MERCHANT') return false;
+    const shopId = await this.shops.getOwnedShopId(user.id).catch(() => null);
+    return shopId === o.shopId;
   }
 
   async byIds(ids: string[]): Promise<OrderWithItems[]> {

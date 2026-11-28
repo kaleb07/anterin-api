@@ -5,6 +5,7 @@ import type { Parcel, Prisma, UploadedAsset } from '@/infrastructure/prisma/gene
 import type { ParcelGoodsType, ParcelStatus } from '@/infrastructure/prisma/generated/enums';
 import type { OrderCourierResponse, OrderEtaResponse } from '@/modules/orders/dto/order.dto';
 import { ETA_WINDOW_MINUTES, shortName } from '@/modules/orders/order-presenter';
+import type { CourierJob } from '@/modules/orders/orders-query.service';
 import { PartnerApplicationsService } from '@/modules/partners/partner-applications.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
 import { AccountDeletionRegistry } from '@/modules/users/account-deletion.registry';
@@ -227,6 +228,40 @@ export class ParcelsQueryService implements OnModuleInit {
       select: { id: true },
     });
     return rows.map((r) => r.id);
+  }
+
+  async busyCourierIds(ids: string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const rows = await this.prisma.parcel.findMany({
+      where: { courierId: { in: ids }, status: { in: ['ASSIGNED', 'PICKED_UP', 'IN_TRANSIT'] } },
+      select: { courierId: true },
+      distinct: ['courierId'],
+    });
+    return new Set(rows.map((r) => r.courierId!));
+  }
+
+  /** Kiriman yang sedang dijemput/diantar kurir. */
+  async activeForCourier(courierId: string): Promise<CourierJob[]> {
+    const rows = await this.prisma.parcel.findMany({
+      where: { courierId, status: { in: ['ASSIGNED', 'PICKED_UP', 'IN_TRANSIT'] } },
+    });
+    return rows.map((p) => ({
+      type: 'PARCEL' as const,
+      id: p.id,
+      code: p.code,
+      status: p.status,
+      target: p.status === 'ASSIGNED' ? ('PICKUP' as const) : ('DROP' as const),
+      pickup: { lat: p.pickupLat, lng: p.pickupLng },
+      drop: { lat: p.dropLat, lng: p.dropLng },
+    }));
+  }
+
+  async canWatch(user: { id: string }, id: string): Promise<boolean> {
+    const p = await this.prisma.parcel.findUnique({
+      where: { id },
+      select: { senderId: true, courierId: true },
+    });
+    return !!p && (p.senderId === user.id || p.courierId === user.id);
   }
 
   async byIds(ids: string[]): Promise<Parcel[]> {

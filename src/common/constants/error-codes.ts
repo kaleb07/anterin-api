@@ -115,6 +115,14 @@ export const ErrorCode = {
   PARCEL_PIN_INVALID: 'PARCEL_PIN_INVALID',
   /** 423 – PIN salah 5×, kiriman terkunci & tiket dibuat. details: { ticketCode } */
   PARCEL_PIN_LOCKED: 'PARCEL_PIN_LOCKED',
+
+  // ── Dispatch & tracking (Fase 8) ──
+  /** 409 – lokasi kurir ditolak. details: { reason: OFFLINE | TOO_FREQUENT | IMPLAUSIBLE_JUMP } */
+  LOCATION_REJECTED: 'LOCATION_REJECTED',
+  /** 409 – tawaran sudah lewat 20 dtk / sudah direspons. */
+  OFFER_EXPIRED: 'OFFER_EXPIRED',
+  /** 409 – order sudah tidak tersedia (batal / diambil kurir lain). */
+  OFFER_UNAVAILABLE: 'OFFER_UNAVAILABLE',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

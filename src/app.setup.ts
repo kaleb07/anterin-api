@@ -5,6 +5,9 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { REQUEST_ID_HEADER } from '@/common/utils/request-id';
 import { appConfig, type AppConfig } from '@/config/app.config';
+import { RedisIoAdapter } from '@/infrastructure/realtime/redis-io.adapter';
+import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
+import type { Redis } from 'ioredis';
 
 export const API_PREFIX = 'api/v1';
 
@@ -35,6 +38,8 @@ export function configureApp(app: NestExpressApplication): AppConfig {
   });
 
   app.setGlobalPrefix(API_PREFIX, { exclude: ['health'] });
+  // Socket.IO `/tracking` lewat Redis adapter (multi-instance), CORS sama dengan HTTP.
+  app.useWebSocketAdapter(new RedisIoAdapter(app, app.get<Redis>(REDIS_CLIENT), cfg.corsOrigins));
   app.enableShutdownHooks();
 
   if (cfg.swaggerEnabled) setupSwagger(app);

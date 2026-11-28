@@ -1,0 +1,361 @@
+import { InjectQueue } from '@nestjs/bullmq';
+import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import type { Queue } from 'bullmq';
+import { ErrorCode } from '@/common/constants/error-codes';
+import { JOB_STATUS_EVENT, type JobStatusEvent, type JobType } from '@/common/events/job-events';
+import { AppException } from '@/common/exceptions/app.exception';
+import { isPrismaKnownError } from '@/common/filters/prisma-error.mapper';
+import type { LatLng } from '@/common/utils/geo';
+import { PrismaService } from '@/infrastructure/prisma/prisma.service';
+import type { DispatchOffer } from '@/infrastructure/prisma/generated/client';
+import { QueueName } from '@/infrastructure/queue/queue.constants';
+import { WorkAreasService } from '@/modules/couriers/work-areas.service';
+import { OrdersQueryService } from '@/modules/orders/orders-query.service';
+import { OrdersService } from '@/modules/orders/orders.service';
+import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
+import { ParcelsService } from '@/modules/parcels/parcels.service';
+import { ShopsService } from '@/modules/shops/shops.service';
+import { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
+import { RealtimeService } from '@/modules/tracking/realtime.service';
+import type { OfferResponse } from './dispatch.dto';
+
+/** Radius bertahap dari titik jemput (task.md Fase 8). */
+export const SEARCH_RADII_KM = [2, 4, 6] as const;
+/** Satu kurir punya 20 dtk untuk menjawab tawaran. */
+export const OFFER_TIMEOUT_MS = 20_000;
+/** Tidak ada kandidat di 6 km → coba lagi. */
+export const RETRY_DELAY_MS = 30_000;
+/** Kurir yang menolak/membiarkan tawaran tidak ditawari pekerjaan yang sama dalam jendela ini. */
+const EXCLUDE_WINDOW_MS = 10 * 60_000;
+
+const TERMINAL: Record<JobType, readonly string[]> = {
+  FOOD: ['DELIVERED', 'REJECTED', 'AUTO_CANCELLED', 'CANCELLED_BY_CUSTOMER'],
+  PARCEL: ['DELIVERED', 'NO_COURIER', 'CANCELLED_BY_CUSTOMER'],
+};
+
+interface DispatchJob {
+  type: JobType;
+  id: string;
+  code: string;
+  pickup: LatLng & { name: string; address: string };
+  drop: LatLng & { address: string };
+  service: 'food' | 'parcel';
+  courierEarning: number;
+  /** Jemput → antar. */
+  distanceMeters: number;
+  travelMinutes: number;
+  itemCount: number | null;
+}
+
+export interface DispatchJobData {
+  type?: JobType;
+  id?: string;
+  offerId?: string;
+}
+
+/**
+ * Dispatch (task.md Fase 8): cari kurir online terdekat dengan GEOSEARCH radius 2 → 4 → 6 km,
+ * hanya yang GPS-nya di wilayah kerjanya & titik jemput di wilayah yang sama (utama didahulukan),
+ * tawarkan ke SATU kurir dengan batas 20 dtk, lalu lanjut ke kurir berikutnya.
+ * Makanan dicari saat COOKING; kiriman barang sejak dibuat (sampai batas 15 menit).
+ */
+@Injectable()
+export class DispatchService {
+  private readonly logger = new Logger(DispatchService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly presence: CourierPresenceService,
+    private readonly realtime: RealtimeService,
+    private readonly workAreas: WorkAreasService,
+    private readonly orders: OrdersService,
+    private readonly ordersQuery: OrdersQueryService,
+    private readonly parcels: ParcelsService,
+    private readonly parcelsQuery: ParcelsQueryService,
+    private readonly shops: ShopsService,
+    @InjectQueue(QueueName.DISPATCH) private readonly queue: Queue<DispatchJobData>,
+  ) {}
+
+  // ───────────── Pemicu ─────────────
+
+  @OnEvent(JOB_STATUS_EVENT)
+  async onJobStatus(e: JobStatusEvent): Promise<void> {
+    const start =
+      (e.type === 'PARCEL' && e.status === 'SEARCHING_COURIER' && e.prevStatus === null) ||
+      (e.type === 'FOOD' && e.status === 'COOKING' && !e.courierId);
+    if (start) await this.kick(e.type, e.id);
+    if (e.courierAssigned || TERMINAL[e.type].includes(e.status)) {
+      await this.closeOpenOffers(e.type, e.id);
+    }
+  }
+
+  async kick(type: JobType, id: string, delayMs = 0): Promise<void> {
+    await this.queue.add(
+      'search',
+      { type, id },
+      { delay: delayMs, removeOnComplete: true, removeOnFail: 100 },
+    );
+  }
+
+  // ───────────── Pencarian ─────────────
+
+  /** Satu langkah pencarian: buat tawaran ke kandidat terbaik, atau jadwalkan ulang. */
+  async search(type: JobType, id: string, now: Date = new Date()): Promise<DispatchOffer | null> {
+    const job = await this.loadJob(type, id, now);
+    if (!job) return null;
+
+    const open = await this.prisma.dispatchOffer.findFirst({
+      where: { jobType: type, jobId: id, status: 'OFFERED' },
+    });
+    if (open) {
+      if (open.expiresAt > now) return null; // masih menunggu jawaban kurir
+      await this.expire(open.id, now, false);
+    }
+
+    const tried = await this.prisma.dispatchOffer.findMany({
+      where: {
+        jobType: type,
+        jobId: id,
+        offeredAt: { gte: new Date(now.getTime() - EXCLUDE_WINDOW_MS) },
+      },
+      select: { courierId: true },
+    });
+    const excluded = new Set(tried.map((t) => t.courierId));
+
+    for (const radiusKm of SEARCH_RADII_KM) {
+      const nearby = (await this.presence.nearby(job.pickup, radiusKm)).filter(
+        (c) => !excluded.has(c.id),
+      );
+      if (!nearby.length) continue;
+      const ids = nearby.map((c) => c.id);
+      const [busyOrders, busyParcels, offered] = await Promise.all([
+        this.ordersQuery.busyCourierIds(ids),
+        this.parcelsQuery.busyCourierIds(ids),
+        this.prisma.dispatchOffer.findMany({
+          where: { courierId: { in: ids }, status: 'OFFERED', expiresAt: { gt: now } },
+          select: { courierId: true },
+        }),
+      ]);
+      const busy = new Set([...busyOrders, ...busyParcels, ...offered.map((o) => o.courierId)]);
+      const free = nearby.filter((c) => !busy.has(c.id));
+      const eligible = await this.workAreas.eligibleForPickup(free, job.pickup, job.service);
+      const ranked = free
+        .filter((c) => eligible.has(c.id))
+        .sort(
+          (a, b) =>
+            Number(eligible.get(b.id)!.primary) - Number(eligible.get(a.id)!.primary) ||
+            a.distanceMeters - b.distanceMeters,
+        );
+
+      for (const c of ranked) {
+        try {
+          const offer = await this.prisma.dispatchOffer.create({
+            data: {
+              jobType: type,
+              jobId: id,
+              jobCode: job.code,
+              courierId: c.id,
+              radiusKm,
+              distanceMeters: c.distanceMeters,
+              offeredAt: now,
+              expiresAt: new Date(now.getTime() + OFFER_TIMEOUT_MS),
+            },
+          });
+          this.realtime.toUser(c.id, 'offer', this.toOfferResponse(offer, job));
+          await this.queue.add(
+            'offer-timeout',
+            { offerId: offer.id },
+            { delay: OFFER_TIMEOUT_MS + 250, removeOnComplete: true, removeOnFail: 100 },
+          );
+          return offer;
+        } catch (err) {
+          // Kurir keburu ditawari pekerjaan lain / pekerjaan ini keburu punya tawaran → lanjut.
+          if (isPrismaKnownError(err) && err.code === 'P2002') {
+            if (
+              await this.prisma.dispatchOffer.count({
+                where: { jobType: type, jobId: id, status: 'OFFERED' },
+              })
+            ) {
+              return null;
+            }
+            continue;
+          }
+          throw err;
+        }
+      }
+    }
+    await this.kick(type, id, RETRY_DELAY_MS);
+    return null;
+  }
+
+  // ───────────── Jawaban kurir ─────────────
+
+  async accept(
+    courierId: string,
+    offerId: string,
+    now: Date = new Date(),
+  ): Promise<{ type: JobType; id: string; code: string }> {
+    const offer = await this.ownedOffer(courierId, offerId);
+    const claimed = await this.prisma.dispatchOffer.updateMany({
+      where: { id: offerId, courierId, status: 'OFFERED', expiresAt: { gt: now } },
+      data: { status: 'ACCEPTED', respondedAt: now },
+    });
+    if (claimed.count !== 1) {
+      throw new AppException(
+        ErrorCode.OFFER_EXPIRED,
+        'Tawaran sudah berakhir.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    try {
+      if (offer.jobType === 'FOOD') await this.orders.assignCourier(offer.jobId, courierId);
+      else await this.parcels.assignCourier(offer.jobId, courierId);
+    } catch (err) {
+      await this.prisma.dispatchOffer.update({
+        where: { id: offerId },
+        data: { status: 'CANCELLED' },
+      });
+      this.logger.warn(`Tawaran ${offerId} diterima tapi pekerjaan tidak tersedia: ${String(err)}`);
+      await this.kick(offer.jobType, offer.jobId);
+      throw new AppException(
+        ErrorCode.OFFER_UNAVAILABLE,
+        'Order sudah tidak tersedia.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    return { type: offer.jobType, id: offer.jobId, code: offer.jobCode };
+  }
+
+  async decline(courierId: string, offerId: string, now: Date = new Date()): Promise<void> {
+    const offer = await this.ownedOffer(courierId, offerId);
+    const r = await this.prisma.dispatchOffer.updateMany({
+      where: { id: offerId, status: 'OFFERED' },
+      data: { status: 'DECLINED', respondedAt: now },
+    });
+    if (r.count !== 1) {
+      throw new AppException(
+        ErrorCode.OFFER_EXPIRED,
+        'Tawaran sudah berakhir.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    await this.kick(offer.jobType, offer.jobId);
+  }
+
+  /** Timeout 20 dtk: tawaran yang belum dijawab → EXPIRED, lanjut ke kurir berikutnya. */
+  async expire(offerId: string, now: Date = new Date(), continueSearch = true): Promise<boolean> {
+    const offer = await this.prisma.dispatchOffer.findUnique({ where: { id: offerId } });
+    if (!offer) return false;
+    const r = await this.prisma.dispatchOffer.updateMany({
+      where: { id: offerId, status: 'OFFERED', expiresAt: { lte: now } },
+      data: { status: 'EXPIRED' },
+    });
+    if (r.count !== 1) return false;
+    this.realtime.toUser(offer.courierId, 'offer:closed', { offerId, reason: 'EXPIRED' });
+    if (continueSearch) await this.kick(offer.jobType, offer.jobId);
+    return true;
+  }
+
+  /** Jaring pengaman bila job timeout hilang. */
+  async expireOverdue(now: Date = new Date()): Promise<number> {
+    const rows = await this.prisma.dispatchOffer.findMany({
+      where: { status: 'OFFERED', expiresAt: { lte: new Date(now.getTime() - 5_000) } },
+      select: { id: true },
+      take: 200,
+    });
+    let n = 0;
+    for (const r of rows) if (await this.expire(r.id, now)) n++;
+    return n;
+  }
+
+  /** Kartu "Order baru" (K01) setelah aplikasi dibuka ulang. */
+  async current(courierId: string, now: Date = new Date()): Promise<OfferResponse | null> {
+    const offer = await this.prisma.dispatchOffer.findFirst({
+      where: { courierId, status: 'OFFERED', expiresAt: { gt: now } },
+    });
+    if (!offer) return null;
+    const job = await this.loadJob(offer.jobType, offer.jobId, now);
+    return job ? this.toOfferResponse(offer, job) : null;
+  }
+
+  // ───────────── Internal ─────────────
+
+  private async closeOpenOffers(type: JobType, id: string): Promise<void> {
+    const open = await this.prisma.dispatchOffer.findMany({
+      where: { jobType: type, jobId: id, status: 'OFFERED' },
+    });
+    if (!open.length) return;
+    await this.prisma.dispatchOffer.updateMany({
+      where: { id: { in: open.map((o) => o.id) }, status: 'OFFERED' },
+      data: { status: 'CANCELLED' },
+    });
+    for (const o of open)
+      this.realtime.toUser(o.courierId, 'offer:closed', { offerId: o.id, reason: 'UNAVAILABLE' });
+  }
+
+  private async ownedOffer(courierId: string, offerId: string): Promise<DispatchOffer> {
+    const offer = await this.prisma.dispatchOffer.findFirst({ where: { id: offerId, courierId } });
+    if (!offer) throw new NotFoundException();
+    return offer;
+  }
+
+  /** null bila pekerjaan sudah tidak perlu dicarikan kurir. */
+  private async loadJob(type: JobType, id: string, now: Date): Promise<DispatchJob | null> {
+    if (type === 'FOOD') {
+      const o = await this.ordersQuery.getById(id).catch(() => null);
+      if (!o || o.courierId || !['COOKING', 'READY'].includes(o.status)) return null;
+      const shop = await this.shops.pickupInfo(o.shopId);
+      return {
+        type,
+        id,
+        code: o.code,
+        pickup: { ...shop.location, name: o.shopName, address: shop.address },
+        drop: { lat: o.deliveryLat, lng: o.deliveryLng, address: o.deliveryAddress },
+        service: 'food',
+        courierEarning: o.courierEarning,
+        distanceMeters: o.distanceMeters,
+        travelMinutes: o.travelMinutes,
+        itemCount: o.items.reduce((s, i) => s + i.qty, 0),
+      };
+    }
+    const p = (await this.parcelsQuery.byIds([id]))[0];
+    if (!p || p.courierId || p.status !== 'SEARCHING_COURIER' || p.searchDeadline <= now)
+      return null;
+    return {
+      type,
+      id,
+      code: p.code,
+      pickup: { lat: p.pickupLat, lng: p.pickupLng, name: p.senderName, address: p.pickupAddress },
+      drop: { lat: p.dropLat, lng: p.dropLng, address: p.dropAddress },
+      service: 'parcel',
+      courierEarning: p.courierEarning,
+      distanceMeters: p.distanceMeters,
+      travelMinutes: p.travelMinutes,
+      itemCount: null,
+    };
+  }
+
+  private toOfferResponse(offer: DispatchOffer, job: DispatchJob): OfferResponse {
+    const totalMeters = offer.distanceMeters + job.distanceMeters;
+    return {
+      offerId: offer.id,
+      type: job.type,
+      jobId: job.id,
+      code: job.code,
+      expiresAt: offer.expiresAt,
+      timeoutSec: OFFER_TIMEOUT_MS / 1000,
+      pickup: {
+        name: job.pickup.name,
+        address: job.pickup.address,
+        distanceMeters: offer.distanceMeters,
+      },
+      drop: { address: job.drop.address, distanceMeters: job.distanceMeters },
+      itemCount: job.itemCount,
+      earning: job.courierEarning,
+      totalDistanceKm: Math.round(totalMeters / 100) / 10,
+      // Ke titik jemput (~22 km/jam) + perjalanan antar.
+      estMinutes: Math.round((offer.distanceMeters / 1000 / 22) * 60) + job.travelMinutes,
+    };
+  }
+}

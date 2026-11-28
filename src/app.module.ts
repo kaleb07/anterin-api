@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
-import { ThrottlerGuard, ThrottlerModule, seconds } from '@nestjs/throttler';
+import { EventEmitterModule } from '@nestjs/event-emitter';
+import { ThrottlerModule, seconds } from '@nestjs/throttler';
+import { HttpThrottlerGuard } from '@/common/guards/http-throttler.guard';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import type { Redis } from 'ioredis';
 import { LoggerModule } from 'nestjs-pino';
@@ -30,7 +32,9 @@ import { AuditModule } from '@/modules/audit/audit.module';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { BankAccountsModule } from '@/modules/bank-accounts/bank-accounts.module';
 import { CouriersModule } from '@/modules/couriers/couriers.module';
+import { DispatchModule } from '@/modules/dispatch/dispatch.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
+import { TrackingModule } from '@/modules/tracking/tracking.module';
 import { ParcelsModule } from '@/modules/parcels/parcels.module';
 import { PartnersModule } from '@/modules/partners/partners.module';
 import { PricingModule } from '@/modules/pricing/pricing.module';
@@ -61,6 +65,7 @@ import { HealthModule } from '@/health/health.module';
       inject: [appConfig.KEY],
       useFactory: (cfg: AppConfig) => buildLoggerParams(cfg),
     }),
+    EventEmitterModule.forRoot(),
     PrismaModule,
     RedisModule,
     ThrottlerModule.forRootAsync({
@@ -96,12 +101,14 @@ import { HealthModule } from '@/health/health.module';
     OrdersModule,
     ParcelsModule,
     TicketsModule,
+    TrackingModule,
+    DispatchModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     // Didaftarkan sebelum AuthModule → dieksekusi sebelum JwtAuthGuard & RolesGuard.
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: HttpThrottlerGuard },
     { provide: APP_INTERCEPTOR, useFactory: () => new TimeoutInterceptor() },
   ],
 })

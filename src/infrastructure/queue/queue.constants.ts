@@ -12,6 +12,10 @@ export const QueueName = {
   ORDERS: 'orders',
   /** Kiriman tanpa kurir 15 menit → NO_COURIER. */
   PARCELS: 'parcels',
+  /** Pencarian kurir berantai + timeout tawaran 20 dtk. */
+  DISPATCH: 'dispatch',
+  /** Pembersihan jejak perjalanan. */
+  TRACKING: 'tracking',
 } as const;
 
 /** Prioritas BullMQ: angka kecil = lebih dulu. */

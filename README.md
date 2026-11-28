@@ -100,6 +100,11 @@ pnpm dev              # http://localhost:3000
   PIN 4 digit (terenkripsi). Pengirim membagikan `trackingUrl` → penerima membuka `GET /api/v1/track/:token` (tanpa login)
   untuk melihat status & PIN. Kurir wajib foto bukti jemput; selesai hanya bila PIN cocok — salah 5× → 423, kiriman
   terkunci & tiket admin dibuat. 15 menit tanpa kurir → batal otomatis + refund. Riwayat gabungan: `GET /api/v1/history`.
+- **Realtime (Socket.IO):** namespace `/tracking`, token akses di handshake (`io(url + '/tracking', { auth: { token } })`).
+  Pelanggan/warung/kurir mengirim `subscribe {type: 'FOOD'|'PARCEL', id}` lalu menerima `location`, `status`, `eta`.
+  Kurir: `POST /api/v1/courier/status` (online + lokasi) lalu `location:update` tiap ≥4 dtk (heartbeat 30 dtk); tawaran
+  order datang sebagai event `offer` (20 dtk) → `POST /api/v1/courier/offers/:id/accept|decline`. Redis adapter dipakai
+  agar siaran sampai ke semua instance.
 - **Idempotensi:** `POST /wallet/topups`, `POST /wallet/withdrawals`, `POST /orders` & `POST /parcels` wajib header `Idempotency-Key` (8–100 karakter,
   mis. UUID). Kirim ulang dengan key & isi sama → respons yang sama (header `Idempotent-Replayed: true`); isi berbeda → 409.
 - Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.

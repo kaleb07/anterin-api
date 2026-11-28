@@ -1,6 +1,8 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Queue } from 'bullmq';
+import { JOB_STATUS_EVENT, type JobStatusEvent } from '@/common/events/job-events';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
 import {
@@ -92,6 +94,7 @@ export class ParcelsService {
     @Inject(authConfig.KEY) private readonly auth: AuthConfig,
     @Inject(appConfig.KEY) private readonly app: AppConfig,
     @InjectQueue(QueueName.PARCELS) private readonly queue: Queue<{ parcelId: string }>,
+    private readonly events: EventEmitter2,
   ) {}
 
   // ───────────── Quote & buat (05, 05e) ─────────────
@@ -195,6 +198,7 @@ export class ParcelsService {
         removeOnFail: 100,
       },
     );
+    this.emit(parcel, null);
     return parcel;
   }
 
@@ -446,7 +450,23 @@ export class ParcelsService {
       return tx.parcel.findUniqueOrThrow({ where: { id } });
     });
     if (action === 'CANCEL') await this.removeJob(`parcel-expire-${id}`);
+    this.emit(updated, p.status, action === 'ASSIGN');
     return updated;
+  }
+
+  private emit(p: Parcel, prevStatus: string | null, courierAssigned = false): void {
+    const event: JobStatusEvent = {
+      type: 'PARCEL',
+      id: p.id,
+      code: p.code,
+      status: p.status,
+      prevStatus,
+      courierId: p.courierId,
+      customerId: p.senderId,
+      courierAssigned,
+      at: new Date(),
+    };
+    this.events.emit(JOB_STATUS_EVENT, event);
   }
 
   private async refund(tx: Tx, p: Parcel, actorId: string | null): Promise<void> {
