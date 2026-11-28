@@ -105,6 +105,16 @@ export const ErrorCode = {
   ORDER_NOT_CANCELLABLE: 'ORDER_NOT_CANCELLABLE',
   /** 409 – belum ada kurir yang ditugaskan (serah terima). */
   ORDER_COURIER_NOT_ASSIGNED: 'ORDER_COURIER_NOT_ASSIGNED',
+
+  // ── Kirim barang (Fase 7) ──
+  /** 409 – aksi tidak sesuai status kiriman. details: { status } */
+  PARCEL_INVALID_TRANSITION: 'PARCEL_INVALID_TRANSITION',
+  /** 409 – paket sudah diambil kurir, tidak bisa dibatalkan. details: { status } */
+  PARCEL_NOT_CANCELLABLE: 'PARCEL_NOT_CANCELLABLE',
+  /** 400 – PIN serah terima salah. details: { remainingAttempts } */
+  PARCEL_PIN_INVALID: 'PARCEL_PIN_INVALID',
+  /** 423 – PIN salah 5×, kiriman terkunci & tiket dibuat. details: { ticketCode } */
+  PARCEL_PIN_LOCKED: 'PARCEL_PIN_LOCKED',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

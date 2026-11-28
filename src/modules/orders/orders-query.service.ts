@@ -286,6 +286,11 @@ export class OrdersQueryService implements OnModuleInit {
     return rows.map((r) => r.id);
   }
 
+  async byIds(ids: string[]): Promise<OrderWithItems[]> {
+    if (!ids.length) return [];
+    return this.prisma.order.findMany({ where: { id: { in: ids } }, include: withItems });
+  }
+
   async getScoped(actor: ActorRef, id: string): Promise<OrderWithItems> {
     const o = await this.prisma.order.findFirst({
       where: { AND: [actor.scope, { id }] },

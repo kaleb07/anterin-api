@@ -10,6 +10,8 @@ export const QueueName = {
   TOPUPS: 'topups',
   /** Batal otomatis pesanan 5 menit (warung tidak merespons). */
   ORDERS: 'orders',
+  /** Kiriman tanpa kurir 15 menit → NO_COURIER. */
+  PARCELS: 'parcels',
 } as const;
 
 /** Prioritas BullMQ: angka kecil = lebih dulu. */

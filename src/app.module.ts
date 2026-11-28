@@ -31,6 +31,7 @@ import { AuthModule } from '@/modules/auth/auth.module';
 import { BankAccountsModule } from '@/modules/bank-accounts/bank-accounts.module';
 import { CouriersModule } from '@/modules/couriers/couriers.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
+import { ParcelsModule } from '@/modules/parcels/parcels.module';
 import { PartnersModule } from '@/modules/partners/partners.module';
 import { PricingModule } from '@/modules/pricing/pricing.module';
 import { PromosModule } from '@/modules/promos/promos.module';
@@ -41,6 +42,7 @@ import { WithdrawalsModule } from '@/modules/withdrawals/withdrawals.module';
 import { SettingsModule } from '@/modules/settings/settings.module';
 import { ServiceAreasModule } from '@/modules/service-areas/service-areas.module';
 import { ShopsModule } from '@/modules/shops/shops.module';
+import { TicketsModule } from '@/modules/tickets/tickets.module';
 import { UploadsModule } from '@/modules/uploads/uploads.module';
 import { UsersModule } from '@/modules/users/users.module';
 import { HealthModule } from '@/health/health.module';
@@ -92,6 +94,8 @@ import { HealthModule } from '@/health/health.module';
     WithdrawalsModule,
     WalletModule,
     OrdersModule,
+    ParcelsModule,
+    TicketsModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },

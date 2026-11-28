@@ -61,6 +61,8 @@ model User {
   withdrawals        Withdrawal[]
   orders             Order[]             @relation("CustomerOrders")
   courierOrders      Order[]             @relation("CourierOrders")
+  sentParcels        Parcel[]            @relation("SentParcels")
+  courierParcels     Parcel[]            @relation("CourierParcels")
 
   @@index([role, status])
   @@map("users")
@@ -271,6 +273,7 @@ model UploadedAsset {
   menuItem        MenuItem?        @relation("MenuPhoto")
   topupProof      TopupRequest?    @relation("TopupProof")
   withdrawalProof Withdrawal?      @relation("WithdrawalProof")
+  pickupProof     Parcel?          @relation("PickupProof")
 
   @@index([status, createdAt])
   @@map("uploaded_assets")
@@ -695,6 +698,12 @@ enum JournalType {
   ORDER_REFUND
   /// DELIVERED: DITAHAN pelanggan → warung, kurir, komisi platform.
   ORDER_SETTLED
+  /// Kirim barang: ongkir TERSEDIA → DITAHAN.
+  PARCEL_HOLD
+  /// Kiriman batal / kurir tidak ditemukan: refund penuh.
+  PARCEL_REFUND
+  /// DELIVERED (PIN cocok): DITAHAN pengirim → kurir & komisi.
+  PARCEL_SETTLED
   /// Penyesuaian manual admin (Fase 10).
   ADJUSTMENT
 }
@@ -961,4 +970,173 @@ model OrderEvent {
 
   @@index([orderId, createdAt])
   @@map("order_events")
+}
+
+// ───────────────────────────── Kirim barang (Fase 7) ─────────────────────────────
+
+/// Tabel transisi ada di `src/modules/parcels/parcel-state-machine.ts`.
+enum ParcelStatus {
+  SEARCHING_COURIER
+  ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
+  DELIVERED
+  NO_COURIER
+  CANCELLED_BY_CUSTOMER
+}
+
+enum ParcelSize {
+  SMALL
+  MEDIUM
+  LARGE
+}
+
+enum ParcelGoodsType {
+  DOCUMENT
+  CLOTHING
+  FOOD
+  ELECTRONICS
+  OTHER
+}
+
+enum ParcelCancelReason {
+  WRONG_ADDRESS
+  NOT_READY
+  COURIER_TOO_LONG
+  OTHER
+}
+
+model Parcel {
+  /// Kode "ANT-2402" — satu urutan dengan pesanan makanan.
+  id        String       @id @default(cuid())
+  code      String       @unique
+  senderId  String       @map("sender_id")
+  courierId String?      @map("courier_id")
+  status    ParcelStatus @default(SEARCHING_COURIER)
+
+  pickupAddress String  @map("pickup_address")
+  pickupDetail  String? @map("pickup_detail")
+  pickupLat     Float   @map("pickup_lat")
+  pickupLng     Float   @map("pickup_lng")
+  senderName    String  @map("sender_name")
+  senderPhone   String? @map("sender_phone")
+  dropAddress   String  @map("drop_address")
+  dropDetail    String? @map("drop_detail")
+  dropLat       Float   @map("drop_lat")
+  dropLng       Float   @map("drop_lng")
+  receiverName  String  @map("receiver_name")
+  /// E.164. PIN dibagikan pengirim ke nomor ini.
+  receiverPhone String  @map("receiver_phone")
+  /// "Catatan untuk kurir" (05e) + patokan alamat jemput.
+  courierNote   String? @map("courier_note")
+
+  size                ParcelSize
+  weightGrams         Int             @map("weight_grams")
+  goodsType           ParcelGoodsType @map("goods_type")
+  goodsNote           String?         @map("goods_note")
+  /// Persetujuan "Paket tidak berisi barang terlarang" (05e).
+  prohibitedConsentAt DateTime        @map("prohibited_consent_at")
+
+  // Ongkir (integer rupiah) & pembagian hasil (dibekukan saat dibuat).
+  baseFee         Int @map("base_fee")
+  weightFee       Int @map("weight_fee")
+  total           Int
+  distanceMeters  Int @map("distance_meters")
+  travelMinutes   Int @map("travel_minutes")
+  courierCutPct   Int @map("courier_cut_pct")
+  courierEarning  Int @map("courier_earning")
+  platformEarning Int @map("platform_earning")
+
+  /// PIN serah terima 4 digit, AES-256-GCM (ditampilkan ke pengirim & penerima via tautan lacak; tidak pernah ke kurir).
+  pinEnc      String    @map("pin_enc")
+  pinAttempts Int       @default(0) @map("pin_attempts")
+  pinLockedAt DateTime? @map("pin_locked_at")
+
+  pickupProofAssetId String?  @unique @map("pickup_proof_asset_id")
+  /// Batas pencarian kurir (15 menit) → NO_COURIER.
+  searchDeadline     DateTime @map("search_deadline")
+
+  cancelReason ParcelCancelReason? @map("cancel_reason")
+  cancelNote   String?             @map("cancel_note")
+
+  assignedAt        DateTime? @map("assigned_at")
+  arrivedAtPickupAt DateTime? @map("arrived_at_pickup_at")
+  pickedUpAt        DateTime? @map("picked_up_at")
+  inTransitAt       DateTime? @map("in_transit_at")
+  deliveredAt       DateTime? @map("delivered_at")
+  cancelledAt       DateTime? @map("cancelled_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  sender      User           @relation("SentParcels", fields: [senderId], references: [id], onDelete: Restrict)
+  courier     User?          @relation("CourierParcels", fields: [courierId], references: [id], onDelete: Restrict)
+  pickupProof UploadedAsset? @relation("PickupProof", fields: [pickupProofAssetId], references: [id], onDelete: SetNull)
+  events      ParcelEvent[]
+
+  @@index([senderId, createdAt])
+  @@index([courierId, status])
+  @@index([status, searchDeadline])
+  @@map("parcels")
+}
+
+/// Jejak status kiriman. Append-only.
+model ParcelEvent {
+  id         String        @id @default(cuid())
+  parcelId   String        @map("parcel_id")
+  fromStatus ParcelStatus? @map("from_status")
+  toStatus   ParcelStatus  @map("to_status")
+  actorId    String?       @map("actor_id")
+  actorRole  String        @map("actor_role")
+  note       String?
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  parcel Parcel @relation(fields: [parcelId], references: [id], onDelete: Cascade)
+
+  @@index([parcelId, createdAt])
+  @@map("parcel_events")
+}
+
+// ───────────────────────────── Tiket kendala (minimal Fase 7; alur lengkap Fase 9) ─────────────────────────────
+
+enum TicketCategory {
+  /// PIN salah 5× — kiriman terkunci (Fase 7).
+  PIN_LOCKED
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+model SupportTicket {
+  id           String         @id @default(cuid())
+  /// "KND-0918"
+  code         String         @unique
+  category     TicketCategory
+  priority     TicketPriority @default(NORMAL)
+  status       TicketStatus   @default(OPEN)
+  title        String
+  description  String
+  /// null = dibuat sistem.
+  reporterId   String?        @map("reporter_id")
+  /// 'order' | 'parcel'
+  subjectType  String         @map("subject_type")
+  subjectId    String         @map("subject_id")
+  subjectCode  String         @map("subject_code")
+  slaDueAt     DateTime       @map("sla_due_at")
+  resolvedAt   DateTime?      @map("resolved_at")
+  resolvedById String?        @map("resolved_by_id")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  @@index([status, priority, slaDueAt])
+  @@index([subjectType, subjectId])
+  @@map("support_tickets")
 }

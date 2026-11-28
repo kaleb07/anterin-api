@@ -35,7 +35,14 @@ export const JOURNAL_GROUPS: Record<
 > = {
   TOPUP: ['TOPUP_APPROVED'],
   WITHDRAWAL: ['WITHDRAWAL_REQUESTED', 'WITHDRAWAL_COMPLETED', 'WITHDRAWAL_REJECTED'],
-  ORDER: ['ORDER_HOLD', 'ORDER_REFUND', 'ORDER_SETTLED'],
+  ORDER: [
+    'ORDER_HOLD',
+    'ORDER_REFUND',
+    'ORDER_SETTLED',
+    'PARCEL_HOLD',
+    'PARCEL_REFUND',
+    'PARCEL_SETTLED',
+  ],
   ADJUSTMENT: ['ADJUSTMENT'],
 };
 
@@ -55,7 +62,7 @@ function entryWhere(f: EntryFilter): Prisma.JournalEntryWhereInput {
 }
 
 /** Jurnal yang memindahkan saldo tersedia → ditahan (statusnya mengikuti penarikan/pesanan). */
-export const HOLD_TYPES: JournalType[] = ['WITHDRAWAL_REQUESTED', 'ORDER_HOLD'];
+export const HOLD_TYPES: JournalType[] = ['WITHDRAWAL_REQUESTED', 'ORDER_HOLD', 'PARCEL_HOLD'];
 
 /** Bacaan ledger (riwayat saldo, rekonsiliasi A08, daftar jurnal). Tidak pernah menulis. */
 @Injectable()

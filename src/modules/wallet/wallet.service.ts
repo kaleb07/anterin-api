@@ -1,10 +1,16 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { type Paginated, paginate } from '@/common/dto/pagination.dto';
-import type { OrderStatus, WithdrawalStatus } from '@/infrastructure/prisma/generated/enums';
+import type {
+  OrderStatus,
+  ParcelStatus,
+  WithdrawalStatus,
+} from '@/infrastructure/prisma/generated/enums';
 import { LedgerQueryService, type UserLedgerRow } from '@/modules/ledger/ledger-query.service';
 import { LedgerService } from '@/modules/ledger/ledger.service';
 import { CANCELLED_STATUSES } from '@/modules/orders/order-state-machine';
 import { OrdersQueryService } from '@/modules/orders/orders-query.service';
+import { PARCEL_CANCELLED } from '@/modules/parcels/parcel-rules';
+import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
 import { OPEN_TOPUP, TopupsService } from '@/modules/topups/topups.service';
 import { AccountDeletionRegistry } from '@/modules/users/account-deletion.registry';
 import { WithdrawalsService } from '@/modules/withdrawals/withdrawals.service';
@@ -33,6 +39,7 @@ export class WalletService implements OnModuleInit {
     private readonly topups: TopupsService,
     private readonly withdrawals: WithdrawalsService,
     private readonly orders: OrdersQueryService,
+    private readonly parcels: ParcelsQueryService,
     private readonly deletion: AccountDeletionRegistry,
   ) {}
 
@@ -45,7 +52,8 @@ export class WalletService implements OnModuleInit {
       ]);
       if (available > 0)
         return `Saldo masih Rp${available.toLocaleString('id-ID')}. Tarik saldo terlebih dahulu.`;
-      if (held > 0) return 'Masih ada dana ditahan (penarikan atau pesanan sedang berjalan).';
+      if (held > 0)
+        return 'Masih ada dana ditahan (penarikan, pesanan, atau kiriman sedang berjalan).';
       if (openTopups > 0) return 'Masih ada top up yang sedang diverifikasi admin.';
       return null;
     });
@@ -66,6 +74,7 @@ export class WalletService implements OnModuleInit {
       ? [
           ...(await this.withdrawals.requestedIds(userId)),
           ...(await this.orders.activeIdsForCustomer(userId)),
+          ...(await this.parcels.activeIdsForSender(userId)),
         ]
       : [];
     const { rows, total } = await this.ledgerQuery.userAvailableHistory(userId, {
@@ -79,12 +88,13 @@ export class WalletService implements OnModuleInit {
     });
     const refs = (type: string) =>
       rows.filter((r) => r.type === type && r.referenceId).map((r) => r.referenceId as string);
-    const [withdrawals, orders] = await Promise.all([
+    const [withdrawals, orders, parcels] = await Promise.all([
       this.withdrawals.statusesByIds(refs('WITHDRAWAL_REQUESTED')),
       this.orders.statusesByIds(refs('ORDER_HOLD')),
+      this.parcels.statusesByIds(refs('PARCEL_HOLD')),
     ]);
     return paginate(
-      rows.map((r) => this.toItem(r, withdrawals, orders)),
+      rows.map((r) => this.toItem(r, withdrawals, orders, parcels)),
       total,
       { page: q.page, limit: q.limit },
     );
@@ -94,6 +104,7 @@ export class WalletService implements OnModuleInit {
     r: UserLedgerRow,
     withdrawals: Map<string, WithdrawalStatus>,
     orders: Map<string, OrderStatus>,
+    parcels: Map<string, ParcelStatus>,
   ): WalletHistoryItem {
     let status: HistoryStatus = 'SUCCESS';
     if (r.type === 'WITHDRAWAL_REQUESTED' && r.referenceId) {
@@ -105,6 +116,14 @@ export class WalletService implements OnModuleInit {
         o === 'DELIVERED'
           ? 'COMPLETED'
           : o && (CANCELLED_STATUSES as readonly string[]).includes(o)
+            ? 'RETURNED'
+            : 'HELD';
+    } else if (r.type === 'PARCEL_HOLD' && r.referenceId) {
+      const p = parcels.get(r.referenceId);
+      status =
+        p === 'DELIVERED'
+          ? 'COMPLETED'
+          : p && (PARCEL_CANCELLED as readonly string[]).includes(p)
             ? 'RETURNED'
             : 'HELD';
     }

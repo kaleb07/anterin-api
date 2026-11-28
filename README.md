@@ -96,7 +96,11 @@ pnpm dev              # http://localhost:3000
   kirim `expectedTotal` (total di layar konfirmasi) — beda → 409 `ORDER_PRICE_CHANGED`. Status mengikuti state machine di
   `src/modules/orders/order-state-machine.ts`; aksi tidak sesuai status → 409. Warung punya 5 menit untuk menerima (lalu
   batal otomatis, BullMQ). Batal/tolak → saldo kembali penuh; selesai → saldo dibagi ke warung, kurir, dan komisi lewat ledger.
-- **Idempotensi:** `POST /wallet/topups`, `POST /wallet/withdrawals` & `POST /orders` wajib header `Idempotency-Key` (8–100 karakter,
+- **Kirim barang:** `POST /api/v1/parcels` (ongkir = tarif ukuran + Rp1.000/kg di atas 3 kg) menahan ongkir dan membuat
+  PIN 4 digit (terenkripsi). Pengirim membagikan `trackingUrl` → penerima membuka `GET /api/v1/track/:token` (tanpa login)
+  untuk melihat status & PIN. Kurir wajib foto bukti jemput; selesai hanya bila PIN cocok — salah 5× → 423, kiriman
+  terkunci & tiket admin dibuat. 15 menit tanpa kurir → batal otomatis + refund. Riwayat gabungan: `GET /api/v1/history`.
+- **Idempotensi:** `POST /wallet/topups`, `POST /wallet/withdrawals`, `POST /orders` & `POST /parcels` wajib header `Idempotency-Key` (8–100 karakter,
   mis. UUID). Kirim ulang dengan key & isi sama → respons yang sama (header `Idempotent-Replayed: true`); isi berbeda → 409.
 - Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.
 
