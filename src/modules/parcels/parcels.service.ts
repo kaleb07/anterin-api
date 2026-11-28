@@ -22,6 +22,7 @@ import type { ParcelCancelReason, ParcelStatus } from '@/infrastructure/prisma/g
 import { QueueName } from '@/infrastructure/queue/queue.constants';
 import { AddressesService } from '@/modules/addresses/addresses.service';
 import { LedgerService } from '@/modules/ledger/ledger.service';
+import { ServiceAreasService, areaError } from '@/modules/service-areas/service-areas.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { TicketsService } from '@/modules/tickets/tickets.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
@@ -89,6 +90,7 @@ export class ParcelsService {
     private readonly tickets: TicketsService,
     private readonly maps: MapsService,
     private readonly settings: SettingsService,
+    private readonly areas: ServiceAreasService,
     @Inject(authConfig.KEY) private readonly auth: AuthConfig,
     @Inject(appConfig.KEY) private readonly app: AppConfig,
     @InjectQueue(QueueName.PARCELS) private readonly queue: Queue<{ parcelId: string }>,
@@ -114,6 +116,14 @@ export class ParcelsService {
       this.settings.get('operations.timeouts'),
     ]);
     const quote = await this.price(dto, pickup.location, drop.location);
+    if (!quote.area.ok) {
+      const check = await this.areas.availability(
+        quote.area.point === 'DROP' ? drop.location : pickup.location,
+        'parcel',
+        at,
+      );
+      throw areaError(check, quote.area.point ?? 'PICKUP');
+    }
     if (quote.total !== dto.expectedTotal) {
       throw new AppException(
         ErrorCode.ORDER_PRICE_CHANGED,
@@ -131,6 +141,7 @@ export class ParcelsService {
         data: {
           code: `ANT-${rows[0].n}`,
           senderId: userId,
+          areaId: quote.area.id,
           pickupAddress: pickup.address,
           pickupDetail: pickup.detail,
           pickupLat: pickup.location.lat,
@@ -545,15 +556,41 @@ export class ParcelsService {
         ],
       );
     }
-    const [tariff, route] = await Promise.all([
+    const [defaults, route, pickupArea, dropArea] = await Promise.all([
       this.settings.get('pricing.parcel'),
       this.maps.route(from, to),
+      // Fase 10b: area titik jemput menentukan tarif, status aktif & jam; tujuan harus di area aktif.
+      this.areas.availability(from, 'parcel'),
+      this.areas.availability(to, 'parcel'),
     ]);
+    const areaFee = await this.areas.fees(pickupArea.area?.id);
+    const tariff = {
+      ...defaults,
+      small: areaFee?.parcelSmall ?? defaults.small,
+      medium: areaFee?.parcelMedium ?? defaults.medium,
+      large: areaFee?.parcelLarge ?? defaults.large,
+      perKgAbove: areaFee?.parcelPerKgAbove3 ?? defaults.perKgAbove,
+    };
     const fee = parcelFee(dto.size, dto.weightKg, tariff);
+    const dropOk = dropArea.available || dropArea.reason === 'CLOSED';
+    const problem = !pickupArea.available
+      ? { point: 'PICKUP' as const, a: pickupArea }
+      : !dropOk
+        ? { point: 'DROP' as const, a: dropArea }
+        : null;
     return {
       size: dto.size,
       weightKg: dto.weightKg,
       ...fee,
+      area: {
+        ok: !problem,
+        point: problem?.point ?? null,
+        reason: problem?.a.reason ?? null,
+        id: pickupArea.area?.id ?? null,
+        name: pickupArea.area?.name ?? null,
+        nextOpenAt: problem?.a.nextOpenAt ?? null,
+        customFees: !!areaFee,
+      },
       distanceKm: Math.round(route.distanceMeters / 100) / 10,
       durationMin: Math.max(1, Math.round(route.durationSec / 60)),
       estimated: route.source === 'ESTIMATE',

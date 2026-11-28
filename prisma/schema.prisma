@@ -223,12 +223,19 @@ model ServiceArea {
   servesParcel  Boolean                                @default(true) @map("serves_parcel")
   /// Badge "Butuh kurir" — diatur admin (Fase 10b).
   needsCouriers Boolean                                @default(false) @map("needs_couriers")
-  /// Batas area (Fase 8: seed perkiraan; editor & validasi tumpang tindih di Fase 10b).
+  /// Batas area (editor A11b; seed awal berupa perkiraan).
   polygon       Unsupported("geometry(Polygon,4326)")?
+  /// Luas otomatis (ST_Area(polygon::geography) / 1e6).
+  areaKm2       Float?                                 @map("area_km2")
+  createdById   String?                                @map("created_by_id")
   createdAt     DateTime                               @default(now()) @map("created_at")
   updatedAt     DateTime                               @updatedAt @map("updated_at")
 
   couriers CourierWorkArea[]
+  hours    ServiceAreaHours[]
+  fee      ServiceAreaFee?
+  orders   Order[]
+  parcels  Parcel[]
 
   @@index([polygon], map: "service_areas_polygon_gist", type: Gist)
   @@map("service_areas")
@@ -876,6 +883,8 @@ model Order {
   customerId String      @map("customer_id")
   shopId     String      @map("shop_id")
   courierId  String?     @map("courier_id")
+  /// Area warung saat checkout (Fase 10b).
+  areaId     String?     @map("area_id")
   status     OrderStatus @default(PENDING_MERCHANT)
 
   // Snapshot saat checkout (tidak berubah walau warung/alamat diubah).
@@ -937,6 +946,7 @@ model Order {
   customer User         @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
   courier  User?        @relation("CourierOrders", fields: [courierId], references: [id], onDelete: Restrict)
   shop     Shop         @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  area     ServiceArea? @relation(fields: [areaId], references: [id], onDelete: Restrict)
   items    OrderItem[]
   events   OrderEvent[]
 
@@ -944,6 +954,7 @@ model Order {
   @@index([shopId, status, createdAt])
   @@index([courierId, status])
   @@index([status, merchantDeadline])
+  @@index([areaId, createdAt])
   @@map("orders")
 }
 
@@ -1031,6 +1042,8 @@ model Parcel {
   code      String       @unique
   senderId  String       @map("sender_id")
   courierId String?      @map("courier_id")
+  /// Area titik jemput saat dibuat (Fase 10b).
+  areaId    String?      @map("area_id")
   status    ParcelStatus @default(SEARCHING_COURIER)
 
   pickupAddress String  @map("pickup_address")
@@ -1090,11 +1103,13 @@ model Parcel {
   sender      User           @relation("SentParcels", fields: [senderId], references: [id], onDelete: Restrict)
   courier     User?          @relation("CourierParcels", fields: [courierId], references: [id], onDelete: Restrict)
   pickupProof UploadedAsset? @relation("PickupProof", fields: [pickupProofAssetId], references: [id], onDelete: SetNull)
+  area        ServiceArea?   @relation(fields: [areaId], references: [id], onDelete: Restrict)
   events      ParcelEvent[]
 
   @@index([senderId, createdAt])
   @@index([courierId, status])
   @@index([status, searchDeadline])
+  @@index([areaId, createdAt])
   @@map("parcels")
 }
 
@@ -1439,4 +1454,38 @@ model TemplateVersion {
 
   @@unique([templateId, version])
   @@map("template_versions")
+}
+
+// ───────────────────────────── Area layanan configurable (Fase 10b) ─────────────────────────────
+
+/// Jam operasional area (A11b). Tanpa baris = buka 24 jam. Menit sejak 00:00 WIB, buka < tutup.
+model ServiceAreaHours {
+  id          String @id @default(cuid())
+  areaId      String @map("area_id")
+  /// ISO 1 = Senin … 7 = Minggu.
+  days        Int[]
+  openMinute  Int    @map("open_minute")
+  closeMinute Int    @map("close_minute")
+
+  area ServiceArea @relation(fields: [areaId], references: [id], onDelete: Cascade)
+
+  @@index([areaId])
+  @@map("service_area_hours")
+}
+
+/// Tarif khusus area (A11b). Kolom null = pakai default dari Pengaturan.
+model ServiceAreaFee {
+  areaId            String   @id @map("area_id")
+  foodBase          Int?     @map("food_base")
+  foodBaseKm        Int?     @map("food_base_km")
+  foodPerKm         Int?     @map("food_per_km")
+  parcelSmall       Int?     @map("parcel_small")
+  parcelMedium      Int?     @map("parcel_medium")
+  parcelLarge       Int?     @map("parcel_large")
+  parcelPerKgAbove3 Int?     @map("parcel_per_kg_above3")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  area ServiceArea @relation(fields: [areaId], references: [id], onDelete: Cascade)
+
+  @@map("service_area_fees")
 }

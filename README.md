@@ -113,6 +113,10 @@ pnpm dev              # http://localhost:3000
   pesanan `/admin/orders`, pengaturan `/admin/settings/:key`, audit log `/admin/audit-logs`. Template email & halaman legal
   di `/admin/templates` (draf → terbitkan, versi lama tetap ada, HTML disanitasi); email memakai versi ACTIVE dari DB
   (template bawaan disalin otomatis saat boot). Halaman legal publik: `GET /api/v1/pages/:key`.
+- **Area layanan:** admin mengelola area di `/api/v1/admin/areas` (GeoJSON Polygon dari editor peta, cek tumpang tindih
+  `POST /admin/areas/preview`, jam operasional & tarif khusus). Checkout & kirim barang ditolak bila titik jemput di area
+  nonaktif / di luar jam (`AREA_INACTIVE` / `AREA_CLOSED`) atau titik di luar area (`AREA_UNAVAILABLE`); tarif mengikuti area
+  titik jemput. Cek titik untuk beranda: `GET /api/v1/areas/check?lat&lng&service`.
 - **Idempotensi:** `POST /wallet/topups`, `POST /wallet/withdrawals`, `POST /orders` & `POST /parcels` wajib header `Idempotency-Key` (8–100 karakter,
   mis. UUID). Kirim ulang dengan key & isi sama → respons yang sama (header `Idempotent-Replayed: true`); isi berbeda → 409.
 - Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.

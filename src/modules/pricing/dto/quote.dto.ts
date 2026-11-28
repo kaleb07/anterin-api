@@ -112,6 +112,26 @@ export class QuoteOrderableResponse {
   @ApiProperty({ type: [String], description: 'Menu habis' }) unavailableItemIds!: string[];
 }
 
+export class QuoteAreaResponse {
+  @ApiProperty({
+    description: 'false = checkout ditolak (AREA_UNAVAILABLE / AREA_INACTIVE / AREA_CLOSED)',
+  })
+  ok!: boolean;
+  @ApiProperty({ nullable: true, enum: ['PICKUP', 'DROP'], description: 'Titik yang bermasalah' })
+  point!: 'PICKUP' | 'DROP' | null;
+  @ApiProperty({ nullable: true, enum: ['OUTSIDE', 'INACTIVE', 'SERVICE_UNAVAILABLE', 'CLOSED'] })
+  reason!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Area warung (tarif & jam operasional)',
+  })
+  id!: string | null;
+  @ApiProperty({ nullable: true, type: String, example: 'Coblong' }) name!: string | null;
+  @ApiProperty({ nullable: true, type: Date }) nextOpenAt!: Date | null;
+  @ApiProperty({ description: 'Ongkir memakai tarif khusus area' }) customFees!: boolean;
+}
+
 export class QuoteResponse {
   @ApiProperty() shopId!: string;
   @ApiProperty() shopName!: string;
@@ -125,5 +145,6 @@ export class QuoteResponse {
   @ApiProperty({ description: '"Promo · Diskon 10%"' }) itemDiscount!: number;
   @ApiProperty({ type: QuoteDeliveryResponse }) delivery!: QuoteDeliveryResponse;
   @ApiProperty({ example: 51000 }) total!: number;
+  @ApiProperty({ type: QuoteAreaResponse }) area!: QuoteAreaResponse;
   @ApiProperty({ type: QuoteOrderableResponse }) orderable!: QuoteOrderableResponse;
 }

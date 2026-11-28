@@ -4,6 +4,7 @@ import { QueueName } from '@/infrastructure/queue/queue.constants';
 import { AddressesModule } from '@/modules/addresses/addresses.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
 import { PartnersModule } from '@/modules/partners/partners.module';
+import { ServiceAreasModule } from '@/modules/service-areas/service-areas.module';
 import { TicketsModule } from '@/modules/tickets/tickets.module';
 import { UploadsModule } from '@/modules/uploads/uploads.module';
 import { UsersModule } from '@/modules/users/users.module';
@@ -25,6 +26,7 @@ import { ParcelsService } from './parcels.service';
     UploadsModule,
     PartnersModule,
     TicketsModule,
+    ServiceAreasModule,
     OrdersModule,
   ],
   controllers: [CustomerParcelsController, CourierParcelsController, PublicTrackingController],

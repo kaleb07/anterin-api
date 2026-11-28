@@ -74,6 +74,8 @@ export default async function globalSetup(): Promise<void> {
       stdio: 'pipe',
     });
 
+    await seedTestArea(direct);
+
     const info: ContainersInfo = { DATABASE_URL: pooled, REDIS_URL: redis.getConnectionUrl() };
     writeFileSync(CONTAINERS_FILE, JSON.stringify(info), { mode: 0o600 });
   } catch (err) {
@@ -81,5 +83,32 @@ export default async function globalSetup(): Promise<void> {
     await globalThis.__E2E__?.redis.stop().catch(() => undefined);
     if (createdNeonBranch) await deleteBranch(createdNeonBranch).catch(() => undefined);
     throw err;
+  }
+}
+
+/** Kotak area uji yang menampung `randomBase()` (+ geseran ≤ 6 km) di partner-helpers. */
+export const E2E_AREA = { minLng: 120.98, minLat: -8.61, maxLng: 121.42, maxLat: -8.1 };
+
+/**
+ * Sejak Fase 10b pesanan di luar area aktif ditolak. Test memakai titik acak terpencil (Flores) agar
+ * tidak bertabrakan dengan data dev, jadi branch `ci-*` diberi satu area aktif "E2E Uji" di sana.
+ * Hanya di branch sementara — tidak pernah lewat migrasi.
+ */
+async function seedTestArea(databaseUrl: string): Promise<void> {
+  const { Client } = await import('pg');
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const { minLng, minLat, maxLng, maxLat } = E2E_AREA;
+    await client.query(
+      `INSERT INTO service_areas (id, name, city, active, serves_food, serves_parcel, polygon, area_km2, updated_at)
+       VALUES ('ce2eujiarea00000000000001', 'E2E Uji', 'Uji', true, true, true,
+               ST_MakeEnvelope($1, $2, $3, $4, 4326),
+               round((ST_Area(ST_MakeEnvelope($1, $2, $3, $4, 4326)::geography) / 1e6)::numeric, 2), now())
+       ON CONFLICT (name) DO UPDATE SET polygon = EXCLUDED.polygon, active = true, updated_at = now()`,
+      [minLng, minLat, maxLng, maxLat],
+    );
+  } finally {
+    await client.end();
   }
 }

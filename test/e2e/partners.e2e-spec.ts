@@ -264,9 +264,13 @@ describe('Mitra: pendaftaran & verifikasi admin (e2e)', () => {
       needsCouriers: boolean;
     };
     const byName = (n: string) => (areas.body as Area[]).find((a) => a.name === n)!;
-    expect((areas.body as Area[]).map((a) => a.name).sort()).toEqual(
-      ['Bandung Wetan', 'Cicendo', 'Cidadap', 'Coblong', 'Sukajadi'], // Jatinangor nonaktif
-    );
+    // Area seed (Jatinangor nonaktif); 'E2E Uji' ditambahkan setup e2e untuk titik uji.
+    expect(
+      (areas.body as Area[])
+        .map((a) => a.name)
+        .filter((n) => n !== 'E2E Uji')
+        .sort(),
+    ).toEqual(['Bandung Wetan', 'Cicendo', 'Cidadap', 'Coblong', 'Sukajadi']);
     expect(byName('Cidadap').services).toEqual({ food: true, parcel: false }); // "Makanan saja"
     expect(byName('Cicendo').needsCouriers).toBe(true);
     expect(byName('Coblong')).toMatchObject({

@@ -172,6 +172,21 @@ export class ParcelOptionsResponse {
   }[];
 }
 
+export class ParcelQuoteArea {
+  @ApiProperty({
+    description: 'false = kiriman ditolak (AREA_UNAVAILABLE / AREA_INACTIVE / AREA_CLOSED)',
+  })
+  ok!: boolean;
+  @ApiProperty({ nullable: true, enum: ['PICKUP', 'DROP'] }) point!: 'PICKUP' | 'DROP' | null;
+  @ApiProperty({ nullable: true, enum: ['OUTSIDE', 'INACTIVE', 'SERVICE_UNAVAILABLE', 'CLOSED'] })
+  reason!: string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'Area titik jemput' }) id!:
+    string | null;
+  @ApiProperty({ nullable: true, type: String }) name!: string | null;
+  @ApiProperty({ nullable: true, type: Date }) nextOpenAt!: Date | null;
+  @ApiProperty({ description: 'Ongkir memakai tarif khusus area' }) customFees!: boolean;
+}
+
 export class ParcelQuoteResponse {
   @ApiProperty({ enum: ParcelSize }) size!: ParcelSize;
   @ApiProperty() weightKg!: number;
@@ -181,6 +196,7 @@ export class ParcelQuoteResponse {
   @ApiProperty({ example: 6.2 }) distanceKm!: number;
   @ApiProperty({ description: 'Estimasi perjalanan (menit)' }) durationMin!: number;
   @ApiProperty({ description: 'true = jarak estimasi (bukan Routes API)' }) estimated!: boolean;
+  @ApiProperty({ type: ParcelQuoteArea }) area!: ParcelQuoteArea;
 }
 
 export class ParcelPointResponse {

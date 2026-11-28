@@ -154,7 +154,7 @@ describe('Dispatch & live tracking (e2e)', () => {
         reason: 'INACTIVE',
         area: { name: 'Jatinangor' },
       });
-      expect((await check('lat=-8.6&lng=121.1')).body).toMatchObject({
+      expect((await check('lat=-7.5&lng=110.4')).body).toMatchObject({
         available: false,
         reason: 'OUTSIDE',
         area: null,

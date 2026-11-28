@@ -145,6 +145,18 @@ export const ErrorCode = {
   TEMPLATE_NOTHING_TO_PUBLISH: 'TEMPLATE_NOTHING_TO_PUBLISH',
   /** 409 – aksi admin terhadap pengguna tidak sesuai (mis. menangguhkan admin/diri sendiri). */
   USER_ACTION_NOT_ALLOWED: 'USER_ACTION_NOT_ALLOWED',
+
+  // ── Area layanan (Fase 10b) ──
+  /** 409 – titik di luar area / layanan tidak tersedia. details: { point: PICKUP|DROP, reason, area } */
+  AREA_UNAVAILABLE: 'AREA_UNAVAILABLE',
+  /** 409 – area nonaktif. details: { point, area } */
+  AREA_INACTIVE: 'AREA_INACTIVE',
+  /** 409 – di luar jam operasional area. details: { point, area, nextOpenAt } */
+  AREA_CLOSED: 'AREA_CLOSED',
+  /** 409 – poligon tumpang tindih dengan area aktif lain. details: { overlaps: string[] } */
+  AREA_OVERLAP: 'AREA_OVERLAP',
+  /** 409 – area masih dipakai pesanan/kurir; nonaktifkan saja. details: { orders, parcels, couriers } */
+  AREA_IN_USE: 'AREA_IN_USE',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

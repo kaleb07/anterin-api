@@ -5,6 +5,7 @@ import type { LatLng } from '@/common/utils/geo';
 import { MapsService } from '@/infrastructure/maps/maps.service';
 import { AddressesService } from '@/modules/addresses/addresses.service';
 import { PromoRulesReadService } from '@/modules/promos/promo-rules-read.service';
+import { ServiceAreasService } from '@/modules/service-areas/service-areas.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { foodDeliveryFee } from './delivery-fee';
@@ -24,6 +25,7 @@ export class QuoteService {
     private readonly promoRules: PromoRulesReadService,
     private readonly maps: MapsService,
     private readonly settings: SettingsService,
+    private readonly areas: ServiceAreasService,
   ) {}
 
   async quote(userId: string, dto: QuoteRequestDto, at: Date = new Date()): Promise<QuoteResponse> {
@@ -45,13 +47,31 @@ export class QuoteService {
       );
     }
 
-    const [route, tariff, shopPromos, platformPromos, orderability] = await Promise.all([
-      this.maps.route(shop.location, destination),
-      this.settings.get('pricing.food'),
-      this.promoRules.forShops([shop.id], at),
-      this.promoRules.platform(at),
-      this.shops.orderability(shop.id, ids, at),
-    ]);
+    const [route, defaults, shopPromos, platformPromos, orderability, pickupArea, dropArea] =
+      await Promise.all([
+        this.maps.route(shop.location, destination),
+        this.settings.get('pricing.food'),
+        this.promoRules.forShops([shop.id], at),
+        this.promoRules.platform(at),
+        this.shops.orderability(shop.id, ids, at),
+        // Fase 10b: area warung menentukan tarif, status aktif & jam operasional; tujuan harus di area aktif.
+        this.areas.availability(shop.location, 'food', at),
+        this.areas.availability(destination, 'food', at),
+      ]);
+    const areaFee = await this.areas.fees(pickupArea.area?.id);
+    const tariff = {
+      ...defaults,
+      baseFee: areaFee?.foodBase ?? defaults.baseFee,
+      baseKm: areaFee?.foodBaseKm ?? defaults.baseKm,
+      perKm: areaFee?.foodPerKm ?? defaults.perKm,
+    };
+    // Tujuan cukup berada di area aktif yang melayani makanan (jam operasional mengikuti area warung).
+    const dropOk = dropArea.available || dropArea.reason === 'CLOSED';
+    const areaCheck = !pickupArea.available
+      ? { ok: false, point: 'PICKUP' as const, availability: pickupArea }
+      : !dropOk
+        ? { ok: false, point: 'DROP' as const, availability: dropArea }
+        : { ok: true, point: null, availability: pickupArea };
     const cartPromos = [
       ...shopPromos.filter((p) => p.type === 'PCT' || p.type === 'NOMINAL'),
       ...platformPromos.filter((p) => p.type === 'DELIVERY_FEE'),
@@ -100,8 +120,18 @@ export class QuoteService {
         discount: result.deliveryDiscount,
       },
       total: result.total,
+      area: {
+        ok: areaCheck.ok,
+        point: areaCheck.point,
+        reason: areaCheck.ok ? null : areaCheck.availability.reason,
+        id: pickupArea.area?.id ?? null,
+        name: pickupArea.area?.name ?? null,
+        nextOpenAt: areaCheck.ok ? null : areaCheck.availability.nextOpenAt,
+        customFees: !!areaFee,
+      },
       orderable: {
-        ok: orderability.state.isOpen && orderability.unavailableItemIds.length === 0,
+        ok:
+          orderability.state.isOpen && orderability.unavailableItemIds.length === 0 && areaCheck.ok,
         shopState: orderability.state,
         unavailableItemIds: orderability.unavailableItemIds,
       },

@@ -13,6 +13,7 @@ import { AddressesService } from '@/modules/addresses/addresses.service';
 import { LedgerService } from '@/modules/ledger/ledger.service';
 import { QuoteService } from '@/modules/pricing/quote.service';
 import { PromoRedemptionsService } from '@/modules/promos/promo-redemptions.service';
+import { type AreaReason, areaError } from '@/modules/service-areas/service-areas.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { NotificationsService, rupiah } from '@/modules/notifications/notifications.service';
@@ -101,7 +102,25 @@ export class OrdersService {
       },
       at,
     );
-    if (!quote.orderable.ok) await this.shops.assertOrderable(dto.shopId, ids, at); // SHOP_CLOSED / MENU_ITEM_UNAVAILABLE
+    if (!quote.orderable.ok) {
+      await this.shops.assertOrderable(dto.shopId, ids, at); // SHOP_CLOSED / MENU_ITEM_UNAVAILABLE
+      if (!quote.area.ok) {
+        throw areaError(
+          {
+            available: false,
+            reason: quote.area.reason as AreaReason,
+            area: quote.area.id
+              ? { id: quote.area.id, name: quote.area.name ?? '', city: '' }
+              : null,
+            services: { food: false, parcel: false },
+            open: false,
+            hoursToday: null,
+            nextOpenAt: quote.area.nextOpenAt,
+          },
+          quote.area.point ?? 'PICKUP',
+        );
+      }
+    }
     if (quote.rejectedPromo) {
       throw new AppException(
         ErrorCode.PROMO_NOT_APPLICABLE,
@@ -156,6 +175,7 @@ export class OrdersService {
           code: await this.nextCode(tx),
           customerId: userId,
           shopId: quote.shopId,
+          areaId: quote.area.id,
           shopName: quote.shopName,
           deliveryLabel: address.label,
           deliveryAddress: address.address,
