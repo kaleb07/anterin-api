@@ -23,7 +23,6 @@ import type {
   WithdrawalResponse,
 } from '@/modules/wallet/dto/wallet.dto';
 
-export const WITHDRAWAL_SLA_MS = 24 * 60 * 60 * 1000;
 type WithdrawalWithProof = Withdrawal & { proof: UploadedAsset | null };
 
 /**
@@ -47,8 +46,19 @@ export class WithdrawalsService {
   ) {}
 
   async create(userId: string, dto: CreateWithdrawalDto): Promise<WithdrawalResponse> {
-    const limits = await this.settings.get('finance.limits');
-    if (dto.amount < limits.withdrawMin || dto.amount > limits.withdrawMax) {
+    const [limits, timeouts, user] = await Promise.all([
+      this.settings.get('finance.limits'),
+      this.settings.get('operations.timeouts'),
+      this.users.findById(userId),
+    ]);
+    // A09: min. tarik per peran.
+    const min =
+      user?.role === 'COURIER'
+        ? limits.withdrawMinCourier
+        : user?.role === 'MERCHANT'
+          ? limits.withdrawMinMerchant
+          : limits.withdrawMin;
+    if (dto.amount < min || dto.amount > limits.withdrawMax) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
         'Data yang dikirim tidak valid.',
@@ -56,7 +66,7 @@ export class WithdrawalsService {
         [
           {
             field: 'amount',
-            messages: [`Minimal penarikan Rp${limits.withdrawMin.toLocaleString('id-ID')}.`],
+            messages: [`Minimal penarikan Rp${min.toLocaleString('id-ID')}.`],
           },
         ],
       );
@@ -75,7 +85,7 @@ export class WithdrawalsService {
           accountNumberEnc: account.accountNumberEnc,
           accountNumberLast4: account.accountNumberLast4,
           holderName: account.holderName,
-          dueAt: new Date(now.getTime() + WITHDRAWAL_SLA_MS),
+          dueAt: new Date(now.getTime() + timeouts.withdrawalSlaHours * 3_600_000),
         },
         include: { proof: true },
       });

@@ -77,6 +77,17 @@ export class CourierPresenceService {
     return raw ? (JSON.parse(raw) as CourierFix) : null;
   }
 
+  /** A01 "kurir online": online & masih mengirim lokasi. */
+  async onlineCount(): Promise<number> {
+    const ids = await this.redis.zrange(GEO_KEY, 0, -1);
+    if (!ids.length) return 0;
+    const [alive, online] = await Promise.all([
+      this.redis.mget(ids.map(aliveKey)),
+      this.redis.mget(ids.map(onlineKey)),
+    ]);
+    return ids.filter((_, i) => alive[i] && online[i]).length;
+  }
+
   /** Kurir online & masih ber-heartbeat dalam radius, terdekat dulu (GEOSEARCH). */
   async nearby(point: LatLng, radiusKm: number, count = 30): Promise<NearbyCourier[]> {
     const rows = (await this.redis.geosearch(

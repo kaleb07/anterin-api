@@ -105,6 +105,8 @@ export const ErrorCode = {
   ORDER_NOT_CANCELLABLE: 'ORDER_NOT_CANCELLABLE',
   /** 409 – belum ada kurir yang ditugaskan (serah terima). */
   ORDER_COURIER_NOT_ASSIGNED: 'ORDER_COURIER_NOT_ASSIGNED',
+  /** 409 – alamat lebih jauh dari jarak maksimal (A09). details: { distanceKm, maxDistanceKm } */
+  DELIVERY_TOO_FAR: 'DELIVERY_TOO_FAR',
 
   // ── Kirim barang (Fase 7) ──
   /** 409 – aksi tidak sesuai status kiriman. details: { status } */
@@ -137,6 +139,12 @@ export const ErrorCode = {
   TICKET_INVALID_STATE: 'TICKET_INVALID_STATE',
   /** 400 – refund melebihi nilai item/pesanan yang tersisa. details: { maxRefund } */
   REFUND_EXCEEDS_LIMIT: 'REFUND_EXCEEDS_LIMIT',
+
+  // ── Admin, template & pengaturan (Fase 10) ──
+  /** 409 – tidak ada draf/versi untuk diterbitkan. */
+  TEMPLATE_NOTHING_TO_PUBLISH: 'TEMPLATE_NOTHING_TO_PUBLISH',
+  /** 409 – aksi admin terhadap pengguna tidak sesuai (mis. menangguhkan admin/diri sendiri). */
+  USER_ACTION_NOT_ALLOWED: 'USER_ACTION_NOT_ALLOWED',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

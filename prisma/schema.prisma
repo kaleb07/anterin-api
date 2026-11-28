@@ -539,6 +539,7 @@ model AuditLog {
 
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
+  @@index([createdAt])
   @@map("audit_logs")
 }
 
@@ -1390,4 +1391,52 @@ model Notification {
   @@index([userId, createdAt])
   @@index([userId, readAt])
   @@map("notifications")
+}
+
+// ───────────────────────────── Template email & halaman (Fase 10) ─────────────────────────────
+
+enum TemplateKind {
+  EMAIL
+  PAGE
+}
+
+/// A10: template email (key = kunci di kode, mis. "auth.verify_email") & halaman legal (key = slug).
+model Template {
+  id            String       @id @default(cuid())
+  kind          TemplateKind
+  key           String       @unique
+  title         String
+  /// Catatan internal: kapan template dipakai.
+  description   String?
+  /// Variabel yang boleh dipakai ({{nama}}).
+  variables     String[]     @default([])
+  /// Versi yang sedang dipakai; null = belum pernah diterbitkan (status Draf).
+  activeVersion Int?         @map("active_version")
+  updatedById   String?      @map("updated_by_id")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  versions TemplateVersion[]
+
+  @@index([kind])
+  @@map("templates")
+}
+
+/// Setiap simpan membuat/memperbarui satu draf; terbitkan = versi itu jadi aktif. Versi lama tetap bisa dilihat.
+model TemplateVersion {
+  id            String    @id @default(cuid())
+  templateId    String    @map("template_id")
+  version       Int
+  subject       String?
+  /// Sudah disanitasi (allowlist tag/atribut).
+  html          String
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  publishedAt   DateTime? @map("published_at")
+  publishedById String?   @map("published_by_id")
+
+  template Template @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@unique([templateId, version])
+  @@map("template_versions")
 }

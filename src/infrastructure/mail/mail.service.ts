@@ -20,6 +20,8 @@ export interface MailPayload {
   to: string;
   name?: string;
   vars: TemplateVars;
+  /** Email uji (A10 "Kirim email uji"): isi draf yang belum diterbitkan. */
+  override?: { subject: string; html: string };
 }
 
 export const MAIL_JOB = 'send';
@@ -42,14 +44,14 @@ export class MailService {
     templateKey: EmailTemplateKey,
     to: { email: string; name?: string },
     vars: TemplateVars,
-    opts: { priority?: 'high' | 'normal' } = {},
+    opts: { priority?: 'high' | 'normal'; override?: { subject: string; html: string } } = {},
   ): Promise<void> {
     const email = to.email.toLowerCase();
     const log = await this.prisma.emailLog.create({
       data: { templateKey, toMasked: maskEmail(email), toHash: this.hashRecipient(email) },
       select: { id: true },
     });
-    const payload: MailPayload = { to: email, name: to.name, vars };
+    const payload: MailPayload = { to: email, name: to.name, vars, override: opts.override };
     await this.queue.add(
       MAIL_JOB,
       {

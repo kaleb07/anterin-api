@@ -109,6 +109,10 @@ pnpm dev              # http://localhost:3000
   saat pesanan berakhir); notifikasi in-app `/api/v1/notifications` (push socket `notification`); ulasan warung publik
   `/api/v1/shops/:id/reviews`; laporan kendala `POST /orders|parcels/:id/report` → tiket admin `/api/v1/admin/tickets`
   dengan keputusan refund/selesaikan/batalkan (refund ≤ nilai item/pesanan, tercatat di ledger & audit).
+- **Admin:** ringkasan `/api/v1/admin/dashboard`, pengguna `/admin/users` (tangguhkan, penyesuaian saldo lewat ledger),
+  pesanan `/admin/orders`, pengaturan `/admin/settings/:key`, audit log `/admin/audit-logs`. Template email & halaman legal
+  di `/admin/templates` (draf → terbitkan, versi lama tetap ada, HTML disanitasi); email memakai versi ACTIVE dari DB
+  (template bawaan disalin otomatis saat boot). Halaman legal publik: `GET /api/v1/pages/:key`.
 - **Idempotensi:** `POST /wallet/topups`, `POST /wallet/withdrawals`, `POST /orders` & `POST /parcels` wajib header `Idempotency-Key` (8–100 karakter,
   mis. UUID). Kirim ulang dengan key & isi sama → respons yang sama (header `Idempotent-Replayed: true`); isi berbeda → 409.
 - Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.

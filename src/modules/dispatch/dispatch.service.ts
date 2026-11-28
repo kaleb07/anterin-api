@@ -15,6 +15,7 @@ import { OrdersQueryService } from '@/modules/orders/orders-query.service';
 import { OrdersService } from '@/modules/orders/orders.service';
 import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
 import { ParcelsService } from '@/modules/parcels/parcels.service';
+import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
 import { RealtimeService } from '@/infrastructure/realtime/realtime.service';
@@ -22,8 +23,6 @@ import type { OfferResponse } from './dispatch.dto';
 
 /** Radius bertahap dari titik jemput (task.md Fase 8). */
 export const SEARCH_RADII_KM = [2, 4, 6] as const;
-/** Satu kurir punya 20 dtk untuk menjawab tawaran. */
-export const OFFER_TIMEOUT_MS = 20_000;
 /** Tidak ada kandidat di 6 km → coba lagi. */
 export const RETRY_DELAY_MS = 30_000;
 /** Kurir yang menolak/membiarkan tawaran tidak ditawari pekerjaan yang sama dalam jendela ini. */
@@ -74,6 +73,7 @@ export class DispatchService {
     private readonly parcels: ParcelsService,
     private readonly parcelsQuery: ParcelsQueryService,
     private readonly shops: ShopsService,
+    private readonly settings: SettingsService,
     @InjectQueue(QueueName.DISPATCH) private readonly queue: Queue<DispatchJobData>,
   ) {}
 
@@ -105,6 +105,7 @@ export class DispatchService {
     const job = await this.loadJob(type, id, now);
     if (!job) return null;
 
+    const timeoutMs = (await this.settings.get('operations.timeouts')).offerTimeoutSec * 1000;
     const open = await this.prisma.dispatchOffer.findFirst({
       where: { jobType: type, jobId: id, status: 'OFFERED' },
     });
@@ -159,14 +160,14 @@ export class DispatchService {
               radiusKm,
               distanceMeters: c.distanceMeters,
               offeredAt: now,
-              expiresAt: new Date(now.getTime() + OFFER_TIMEOUT_MS),
+              expiresAt: new Date(now.getTime() + timeoutMs),
             },
           });
           this.realtime.toUser(c.id, 'offer', this.toOfferResponse(offer, job));
           await this.queue.add(
             'offer-timeout',
             { offerId: offer.id },
-            { delay: OFFER_TIMEOUT_MS + 250, removeOnComplete: true, removeOnFail: 100 },
+            { delay: timeoutMs + 250, removeOnComplete: true, removeOnFail: 100 },
           );
           return offer;
         } catch (err) {
@@ -344,7 +345,7 @@ export class DispatchService {
       jobId: job.id,
       code: job.code,
       expiresAt: offer.expiresAt,
-      timeoutSec: OFFER_TIMEOUT_MS / 1000,
+      timeoutSec: Math.round((offer.expiresAt.getTime() - offer.offeredAt.getTime()) / 1000),
       pickup: {
         name: job.pickup.name,
         address: job.pickup.address,

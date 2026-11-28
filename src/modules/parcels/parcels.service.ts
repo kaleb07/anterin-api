@@ -47,9 +47,6 @@ import {
 
 type Tx = Prisma.TransactionClient;
 
-/** Pencarian kurir maksimal 15 menit (05l). */
-export const COURIER_SEARCH_MS = 15 * 60 * 1000;
-
 export interface ParcelActorRef {
   role: ParcelActor;
   userId: string | null;
@@ -109,11 +106,12 @@ export class ParcelsService {
   }
 
   async create(userId: string, dto: CreateParcelDto, at: Date = new Date()): Promise<Parcel> {
-    const [sender, pickup, drop, fees] = await Promise.all([
+    const [sender, pickup, drop, fees, timeouts] = await Promise.all([
       this.users.getActive(userId),
       this.resolvePoint(userId, dto.pickup, 'pickup'),
       this.resolvePoint(userId, dto.drop, 'drop'),
       this.settings.get('finance.fees'),
+      this.settings.get('operations.timeouts'),
     ]);
     const quote = await this.price(dto, pickup.location, drop.location);
     if (quote.total !== dto.expectedTotal) {
@@ -160,7 +158,7 @@ export class ParcelsService {
           courierEarning: split.courierEarning,
           platformEarning: split.platformEarning,
           pinEnc: encryptAesGcm(this.auth.encryptionKey, randomNumericCode(4)),
-          searchDeadline: new Date(at.getTime() + COURIER_SEARCH_MS),
+          searchDeadline: new Date(at.getTime() + timeouts.courierSearchMinutes * 60_000),
           createdAt: at,
           events: {
             create: {

@@ -54,7 +54,7 @@ export class NotificationsService {
         type: input.type,
         title: input.title,
         body: input.body,
-        data: (input.data ?? undefined),
+        data: input.data ?? undefined,
       },
     });
     this.realtime.toUser(userId, 'notification', toResponse(n));

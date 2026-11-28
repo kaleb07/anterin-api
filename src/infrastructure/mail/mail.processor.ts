@@ -10,7 +10,13 @@ import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { QueueName } from '@/infrastructure/queue/queue.constants';
 import { DEFAULT_EMAIL_TEMPLATES } from './default-templates';
 import type { MailJobData, MailPayload } from './mail.service';
-import { MAIL_TRANSPORT, type MailTransport, MailTransportError } from './mail.types';
+import {
+  EMAIL_TEMPLATE_SOURCE,
+  type EmailTemplateSource,
+  MAIL_TRANSPORT,
+  type MailTransport,
+  MailTransportError,
+} from './mail.types';
 
 @Processor(QueueName.MAIL, { concurrency: 5 })
 export class MailProcessor extends WorkerHost {
@@ -20,6 +26,9 @@ export class MailProcessor extends WorkerHost {
     @Inject(authConfig.KEY) private readonly auth: AuthConfig,
     private readonly prisma: PrismaService,
     @InjectPinoLogger(MailProcessor.name) private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(EMAIL_TEMPLATE_SOURCE)
+    private readonly templates: EmailTemplateSource | null,
   ) {
     super();
   }
@@ -36,7 +45,11 @@ export class MailProcessor extends WorkerHost {
       return;
     }
 
-    const tpl = DEFAULT_EMAIL_TEMPLATES[templateKey];
+    // Prioritas: isi uji (draf) → versi ACTIVE di DB (A10) → default di kode.
+    const tpl =
+      payload.override ??
+      (await this.templates?.resolve(templateKey).catch(() => null)) ??
+      DEFAULT_EMAIL_TEMPLATES[templateKey];
     try {
       const { messageId } = await this.transport!.send({
         to: { email: payload.to, name: payload.name },

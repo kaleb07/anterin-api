@@ -154,6 +154,15 @@ export class ShopsService {
     };
   }
 
+  /** A01 "warung buka": warung aktif yang sedang buka sekarang (status manual + jam buka). */
+  async countOpenNow(at: Date = new Date()): Promise<number> {
+    const shops = await this.prisma.shop.findMany({
+      where: { isActive: true },
+      include: { hours: true },
+    });
+    return shops.filter((s) => computeOpenState(s, s.hours, at).isOpen).length;
+  }
+
   /** Ulasan baru (Fase 9): rata-rata = ratingSum / ratingCount. */
   async addRating(shopId: string, stars: number, tx: Prisma.TransactionClient): Promise<void> {
     await tx.shop.update({

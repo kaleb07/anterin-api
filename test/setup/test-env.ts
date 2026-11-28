@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 export function baseTestEnv(): Record<string, string> {
   return {
     NODE_ENV: 'test',
-    LOG_LEVEL: 'silent',
+    // Hanya error server (5xx, job gagal) yang tercetak — 4xx yang diharapkan test tidak. Ubah lewat E2E_LOG_LEVEL.
+    LOG_LEVEL: process.env.E2E_LOG_LEVEL ?? 'error',
     PORT: '0',
     // Semua request e2e dari IP yang sama; batas login/OTP per email tetap aktif.
     THROTTLE_PUBLIC_LIMIT: '10000',

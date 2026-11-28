@@ -33,7 +33,9 @@ import { AuditModule } from '@/modules/audit/audit.module';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { BankAccountsModule } from '@/modules/bank-accounts/bank-accounts.module';
 import { CouriersModule } from '@/modules/couriers/couriers.module';
+import { AdminModule } from '@/modules/admin/admin.module';
 import { ChatModule } from '@/modules/chat/chat.module';
+import { TemplatesModule } from '@/modules/templates/templates.module';
 import { DispatchModule } from '@/modules/dispatch/dispatch.module';
 import { JobNotificationsModule } from '@/modules/notifications/job-notifications.module';
 import { NotificationsModule } from '@/modules/notifications/notifications.module';
@@ -115,6 +117,8 @@ import { HealthModule } from '@/health/health.module';
     ChatModule,
     ReviewsModule,
     ReportsModule,
+    TemplatesModule,
+    AdminModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },

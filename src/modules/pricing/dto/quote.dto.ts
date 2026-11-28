@@ -98,6 +98,10 @@ export class QuoteDeliveryResponse {
   @ApiProperty({ example: 1.2 }) distanceKm!: number;
   @ApiProperty({ description: 'Estimasi perjalanan kurir (menit)' }) durationMin!: number;
   @ApiProperty({ description: 'true = jarak estimasi (bukan Routes API)' }) estimated!: boolean;
+  @ApiProperty({ example: 8, description: 'Jarak maksimal pengantaran (A09)' })
+  maxDistanceKm!: number;
+  @ApiProperty({ description: 'false = terlalu jauh, checkout ditolak (409 DELIVERY_TOO_FAR)' })
+  withinRange!: boolean;
   @ApiProperty({ description: 'Ongkir sebelum potongan' }) fee!: number;
   @ApiProperty() discount!: number;
 }

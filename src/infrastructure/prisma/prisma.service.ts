@@ -23,6 +23,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         connectionTimeoutMillis: cfg.dbConnectTimeoutMs,
         idleTimeoutMillis: 30_000,
       }),
+      // Transaksi interaktif (ledger, status pesanan): bawaan Prisma maxWait 2 dtk/timeout 5 dtk
+      // terlalu ketat untuk Neon jarak jauh saat pool sibuk (job latar belakang) → P2028 acak.
+      transactionOptions: { maxWait: 5_000, timeout: 15_000 },
     });
   }
 

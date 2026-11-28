@@ -207,7 +207,7 @@ describe('Kirim barang (e2e)', () => {
         courier: null,
       });
       await http()
-        .get(`/api/v1/track/${token.slice(0, -1)}0`)
+        .get(`/api/v1/track/${token.slice(0, -1)}${token.endsWith('0') ? '1' : '0'}`)
         .expect(404);
       await http().get('/api/v1/track/bukan-token').expect(404);
 

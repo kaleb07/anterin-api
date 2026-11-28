@@ -376,7 +376,11 @@ describe('Promo & harga (e2e)', () => {
     it('tarif ongkir dari Pengaturan', async () => {
       const settings = ctx.app.get(SettingsService);
       const before = await quote();
-      await settings.set('pricing.food', { baseFee: 8_000, baseKm: 1, perKm: 2_000 }, 'test');
+      await settings.set(
+        'pricing.food',
+        { baseFee: 8_000, baseKm: 1, perKm: 2_000, maxDistanceKm: 8 },
+        'test',
+      );
       try {
         const after = await quote();
         expect(after.delivery.fee).toBe(
@@ -388,7 +392,11 @@ describe('Promo & harga (e2e)', () => {
         );
         expect(after.delivery.fee).toBeGreaterThan(before.delivery.fee);
       } finally {
-        await settings.set('pricing.food', { baseFee: 5_000, baseKm: 1, perKm: 1_000 }, 'test');
+        await settings.set(
+          'pricing.food',
+          { baseFee: 5_000, baseKm: 1, perKm: 1_000, maxDistanceKm: 8 },
+          'test',
+        );
       }
     });
   });

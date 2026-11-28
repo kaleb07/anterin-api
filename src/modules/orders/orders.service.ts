@@ -31,9 +31,6 @@ import {
 
 type Tx = Prisma.TransactionClient;
 
-/** Warung punya 5 menit untuk menerima (04c). */
-export const MERCHANT_RESPONSE_MS = 5 * 60 * 1000;
-
 export interface OrderJob {
   orderId: string;
 }
@@ -124,9 +121,18 @@ export class OrdersService {
       );
     }
 
-    const [address, fees] = await Promise.all([
+    if (!quote.delivery.withinRange) {
+      throw new AppException(
+        ErrorCode.DELIVERY_TOO_FAR,
+        `Alamat terlalu jauh dari warung (maks. ${quote.delivery.maxDistanceKm} km).`,
+        HttpStatus.CONFLICT,
+        { distanceKm: quote.delivery.distanceKm, maxDistanceKm: quote.delivery.maxDistanceKm },
+      );
+    }
+    const [address, fees, timeouts] = await Promise.all([
       this.addresses.getOwned(userId, dto.addressId),
       this.settings.get('finance.fees'),
+      this.settings.get('operations.timeouts'),
     ]);
     const split = splitOrder({
       subtotal: quote.subtotal,
@@ -175,7 +181,7 @@ export class OrdersService {
           merchantEarning: split.merchantEarning,
           courierEarning: split.courierEarning,
           platformEarning: split.platformEarning,
-          merchantDeadline: new Date(at.getTime() + MERCHANT_RESPONSE_MS),
+          merchantDeadline: new Date(at.getTime() + timeouts.merchantResponseMinutes * 60_000),
           createdAt: at,
           items: {
             create: quote.lines.map((l) => ({

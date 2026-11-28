@@ -94,6 +94,8 @@ export class QuoteService {
         distanceKm: Math.round(route.distanceMeters / 100) / 10,
         durationMin: Math.max(1, Math.round(route.durationSec / 60)),
         estimated: route.source === 'ESTIMATE',
+        maxDistanceKm: tariff.maxDistanceKm,
+        withinRange: route.distanceMeters <= tariff.maxDistanceKm * 1000,
         fee: deliveryFee,
         discount: result.deliveryDiscount,
       },
