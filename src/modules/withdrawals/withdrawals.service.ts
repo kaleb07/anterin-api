@@ -13,6 +13,7 @@ import { BankAccountsService } from '@/modules/bank-accounts/bank-accounts.servi
 import { LedgerService } from '@/modules/ledger/ledger.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
+import { NotificationsService, rupiah } from '@/modules/notifications/notifications.service';
 import { UsersService } from '@/modules/users/users.service';
 import { nextWalletCode } from '@/modules/wallet/wallet-codes';
 import type {
@@ -39,6 +40,7 @@ export class WithdrawalsService {
     private readonly settings: SettingsService,
     private readonly bankAccounts: BankAccountsService,
     private readonly users: UsersService,
+    private readonly notifications: NotificationsService,
     private readonly uploads: UploadsService,
     private readonly audit: AuditService,
     private readonly mail: MailService,
@@ -313,6 +315,16 @@ export class WithdrawalsService {
   ): Promise<void> {
     const user = await this.users.findById(w.userId);
     if (!user) return;
+    const done = template === 'wallet.withdrawal_completed';
+    await this.notifications.notify(w.userId, {
+      category: 'WALLET',
+      type: template,
+      title: done ? 'Penarikan selesai' : 'Penarikan ditolak',
+      body: done
+        ? `${rupiah(w.amount - w.fee)} sudah ditransfer. No. referensi ${extra.referenceNumber ?? ''}.`
+        : `Saldo ${rupiah(w.amount)} dikembalikan: ${extra.reason ?? ''}`,
+      data: { withdrawalId: w.id, code: w.code },
+    });
     await this.mail.enqueue(
       template,
       { email: user.email, name: user.name },

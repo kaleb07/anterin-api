@@ -26,13 +26,19 @@ import { CloudinaryModule } from '@/infrastructure/cloudinary/cloudinary.module'
 import { MailModule } from '@/infrastructure/mail/mail.module';
 import { MapsModule } from '@/infrastructure/maps/maps.module';
 import { QueueModule } from '@/infrastructure/queue/queue.module';
+import { RealtimeModule } from '@/infrastructure/realtime/realtime.module';
 import { RedisModule } from '@/infrastructure/redis/redis.module';
 import { AddressesModule } from '@/modules/addresses/addresses.module';
 import { AuditModule } from '@/modules/audit/audit.module';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { BankAccountsModule } from '@/modules/bank-accounts/bank-accounts.module';
 import { CouriersModule } from '@/modules/couriers/couriers.module';
+import { ChatModule } from '@/modules/chat/chat.module';
 import { DispatchModule } from '@/modules/dispatch/dispatch.module';
+import { JobNotificationsModule } from '@/modules/notifications/job-notifications.module';
+import { NotificationsModule } from '@/modules/notifications/notifications.module';
+import { ReportsModule } from '@/modules/reports/reports.module';
+import { ReviewsModule } from '@/modules/reviews/reviews.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
 import { TrackingModule } from '@/modules/tracking/tracking.module';
 import { ParcelsModule } from '@/modules/parcels/parcels.module';
@@ -68,6 +74,7 @@ import { HealthModule } from '@/health/health.module';
     EventEmitterModule.forRoot(),
     PrismaModule,
     RedisModule,
+    RealtimeModule,
     ThrottlerModule.forRootAsync({
       inject: [REDIS_CLIENT, appConfig.KEY],
       useFactory: (redis: Redis, cfg: AppConfig) => ({
@@ -103,6 +110,11 @@ import { HealthModule } from '@/health/health.module';
     TicketsModule,
     TrackingModule,
     DispatchModule,
+    NotificationsModule,
+    JobNotificationsModule,
+    ChatModule,
+    ReviewsModule,
+    ReportsModule,
   ],
   providers: [
     { provide: APP_PIPE, useFactory: createValidationPipe },

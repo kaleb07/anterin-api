@@ -123,6 +123,20 @@ export const ErrorCode = {
   OFFER_EXPIRED: 'OFFER_EXPIRED',
   /** 409 – order sudah tidak tersedia (batal / diambil kurir lain). */
   OFFER_UNAVAILABLE: 'OFFER_UNAVAILABLE',
+
+  // ── Komunikasi & kualitas (Fase 9) ──
+  /** 409 – chat ditutup karena pesanan sudah berakhir. */
+  CHAT_CLOSED: 'CHAT_CLOSED',
+  /** 409 – chat belum bisa dibuka (kurir belum ditugaskan / kiriman tanpa warung). */
+  CHAT_UNAVAILABLE: 'CHAT_UNAVAILABLE',
+  /** 409 – ulasan hanya untuk pesanan selesai ≤7 hari & belum diulas. details: { reason } */
+  REVIEW_NOT_ALLOWED: 'REVIEW_NOT_ALLOWED',
+  /** 409 – laporan tidak bisa dibuat (di luar 7 hari, status tidak sesuai, sudah ada laporan terbuka). details: { reason } */
+  REPORT_NOT_ALLOWED: 'REPORT_NOT_ALLOWED',
+  /** 409 – keputusan tiket tidak sesuai (sudah selesai, aksi tidak cocok dengan status pesanan). */
+  TICKET_INVALID_STATE: 'TICKET_INVALID_STATE',
+  /** 400 – refund melebihi nilai item/pesanan yang tersisa. details: { maxRefund } */
+  REFUND_EXCEEDS_LIMIT: 'REFUND_EXCEEDS_LIMIT',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

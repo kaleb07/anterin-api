@@ -55,7 +55,7 @@ export class HistoryService {
     ]);
     const byId = new Map<string, HistoryItemResponse>();
     for (const o of orders) {
-      const itemCount = o.items.reduce((s, i) => s + i.qty, 0);
+      const itemCount = o.items.filter((i) => !i.removedAt).reduce((s, i) => s + i.qty, 0);
       byId.set(o.id, {
         kind: 'FOOD',
         id: o.id,

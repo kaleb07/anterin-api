@@ -8,7 +8,7 @@ import type { OrderStatus } from '@/infrastructure/prisma/generated/enums';
  * PENDING_MERCHANT → AUTO_CANCELLED (5 menit tanpa respons)
  * PENDING_MERCHANT | ACCEPTED → CANCELLED_BY_CUSTOMER   ← hanya dua status ini
  */
-export type OrderActor = 'CUSTOMER' | 'MERCHANT' | 'COURIER' | 'SYSTEM';
+export type OrderActor = 'CUSTOMER' | 'MERCHANT' | 'COURIER' | 'SYSTEM' | 'ADMIN';
 
 export type OrderAction =
   | 'ACCEPT'
@@ -18,7 +18,10 @@ export type OrderAction =
   | 'START_COOKING'
   | 'MARK_READY'
   | 'HAND_OVER'
-  | 'DELIVER';
+  | 'DELIVER'
+  /** Keputusan tiket kendala (A05). */
+  | 'ADMIN_COMPLETE'
+  | 'ADMIN_CANCEL';
 
 interface Transition {
   from: readonly OrderStatus[];
@@ -40,6 +43,14 @@ export const TRANSITIONS: Record<OrderAction, Transition> = {
   /** Warung menyerahkan ke kurir (cocokkan kode pesanan). */
   HAND_OVER: { from: ['READY'], to: 'PICKED_UP', actor: 'MERCHANT' },
   DELIVER: { from: ['PICKED_UP'], to: 'DELIVERED', actor: 'COURIER' },
+  /** "Selesaikan order": warung & kurir dibayar. */
+  ADMIN_COMPLETE: { from: ['PICKED_UP'], to: 'DELIVERED', actor: 'ADMIN' },
+  /** "Batalkan pesanan": semua dana kembali ke pelanggan. */
+  ADMIN_CANCEL: {
+    from: ['PENDING_MERCHANT', 'ACCEPTED', 'COOKING', 'READY', 'PICKED_UP'],
+    to: 'CANCELLED_BY_ADMIN',
+    actor: 'ADMIN',
+  },
 };
 
 /** Aksi yang mengembalikan saldo ditahan pelanggan secara penuh. */
@@ -47,6 +58,7 @@ export const REFUND_ACTIONS: ReadonlySet<OrderAction> = new Set([
   'REJECT',
   'AUTO_CANCEL',
   'CANCEL',
+  'ADMIN_CANCEL',
 ]);
 
 export const TERMINAL_STATUSES: readonly OrderStatus[] = [
@@ -54,6 +66,7 @@ export const TERMINAL_STATUSES: readonly OrderStatus[] = [
   'REJECTED',
   'AUTO_CANCELLED',
   'CANCELLED_BY_CUSTOMER',
+  'CANCELLED_BY_ADMIN',
 ];
 export const ACTIVE_STATUSES: readonly OrderStatus[] = [
   'PENDING_MERCHANT',
@@ -66,6 +79,7 @@ export const CANCELLED_STATUSES: readonly OrderStatus[] = [
   'REJECTED',
   'AUTO_CANCELLED',
   'CANCELLED_BY_CUSTOMER',
+  'CANCELLED_BY_ADMIN',
 ];
 
 /** Kurir bisa ditugaskan sejak diterima warung sampai siap diambil (dispatch Fase 8 mulai saat COOKING). */

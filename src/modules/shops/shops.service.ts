@@ -154,6 +154,14 @@ export class ShopsService {
     };
   }
 
+  /** Ulasan baru (Fase 9): rata-rata = ratingSum / ratingCount. */
+  async addRating(shopId: string, stars: number, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.shop.update({
+      where: { id: shopId },
+      data: { ratingSum: { increment: stars }, ratingCount: { increment: 1 } },
+    });
+  }
+
   /** Data jemput untuk pesanan (Fase 6): pemilik (penerima hasil), nama, alamat, titik. */
   async pickupInfo(shopId: string): Promise<{
     ownerId: string;

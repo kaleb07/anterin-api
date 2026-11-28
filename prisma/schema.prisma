@@ -278,6 +278,7 @@ model UploadedAsset {
   topupProof      TopupRequest?    @relation("TopupProof")
   withdrawalProof Withdrawal?      @relation("WithdrawalProof")
   pickupProof     Parcel?          @relation("PickupProof")
+  ticketPhoto     TicketPhoto?     @relation("TicketPhoto")
 
   @@index([status, createdAt])
   @@map("uploaded_assets")
@@ -338,6 +339,9 @@ model PartnerApplication {
   /// Nomor polisi huruf besar, mis. "D 1234 ABC".
   vehiclePlate String?      @map("vehicle_plate")
   vehicleColor String?      @map("vehicle_color")
+  /// Rating kurir (Fase 9). Rata-rata = ratingSum / ratingCount.
+  ratingSum    Int          @default(0) @map("rating_sum")
+  ratingCount  Int          @default(0) @map("rating_count")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -708,6 +712,10 @@ enum JournalType {
   PARCEL_REFUND
   /// DELIVERED (PIN cocok): DITAHAN pengirim → kurir & komisi.
   PARCEL_SETTLED
+  /// Warung menghapus item habis: selisih DITAHAN → TERSEDIA pelanggan.
+  ORDER_ADJUSTED
+  /// Refund dari tiket kendala setelah pesanan selesai.
+  TICKET_REFUND
   /// Penyesuaian manual admin (Fase 10).
   ADJUSTMENT
 }
@@ -849,6 +857,8 @@ enum OrderStatus {
   REJECTED
   AUTO_CANCELLED
   CANCELLED_BY_CUSTOMER
+  /// Dibatalkan admin dari tiket kendala (refund penuh).
+  CANCELLED_BY_ADMIN
 }
 
 enum OrderCancelReason {
@@ -937,18 +947,20 @@ model Order {
 }
 
 model OrderItem {
-  id                 String  @id @default(cuid())
-  orderId            String  @map("order_id")
-  menuItemId         String  @map("menu_item_id")
+  id                 String    @id @default(cuid())
+  orderId            String    @map("order_id")
+  menuItemId         String    @map("menu_item_id")
   name               String
   qty                Int
   /// Harga normal saat checkout.
-  unitPrice          Int     @map("unit_price")
+  unitPrice          Int       @map("unit_price")
   /// Setelah harga spesial.
-  effectiveUnitPrice Int     @map("effective_unit_price")
-  specialPromoId     String? @map("special_promo_id")
-  lineTotal          Int     @map("line_total")
+  effectiveUnitPrice Int       @map("effective_unit_price")
+  specialPromoId     String?   @map("special_promo_id")
+  lineTotal          Int       @map("line_total")
   note               String?
+  /// M13 "Menu habis → Hapus & lanjutkan": tidak dihitung lagi di total.
+  removedAt          DateTime? @map("removed_at")
 
   order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
@@ -987,6 +999,8 @@ enum ParcelStatus {
   DELIVERED
   NO_COURIER
   CANCELLED_BY_CUSTOMER
+  /// Dibatalkan admin dari tiket kendala (refund penuh).
+  CANCELLED_BY_ADMIN
 }
 
 enum ParcelSize {
@@ -1105,6 +1119,40 @@ model ParcelEvent {
 enum TicketCategory {
   /// PIN salah 5× — kiriman terkunci (Fase 7).
   PIN_LOCKED
+  // Pelanggan (06e)
+  ITEM_MISSING
+  DAMAGED
+  QUALITY
+  NOT_RECEIVED
+  COURIER_ISSUE
+  CUSTOMER_OTHER
+  // Warung (M13)
+  CANNOT_PROCESS
+  CUSTOMER_CANCEL_REQUEST
+  MERCHANT_OTHER
+  // Kurir (K07)
+  CUSTOMER_UNREACHABLE
+  ADDRESS_NOT_FOUND
+  ORDER_REFUSED
+  VEHICLE_PROBLEM
+  ACCIDENT
+  COURIER_OTHER
+}
+
+enum TicketResolution {
+  /// Refund penuh/sebagian ke pelanggan (pesanan sudah selesai).
+  REFUND
+  /// "Selesaikan order": mitra & kurir dibayar.
+  COMPLETE_JOB
+  /// "Batalkan pesanan": semua dana kembali ke pelanggan.
+  CANCEL_JOB
+  NO_ACTION
+}
+
+enum RefundFunder {
+  MERCHANT
+  COURIER
+  PLATFORM
 }
 
 enum TicketPriority {
@@ -1120,25 +1168,42 @@ enum TicketStatus {
 }
 
 model SupportTicket {
-  id           String         @id @default(cuid())
+  id              String            @id @default(cuid())
   /// "KND-0918"
-  code         String         @unique
-  category     TicketCategory
-  priority     TicketPriority @default(NORMAL)
-  status       TicketStatus   @default(OPEN)
-  title        String
-  description  String
+  code            String            @unique
+  category        TicketCategory
+  priority        TicketPriority    @default(NORMAL)
+  status          TicketStatus      @default(OPEN)
+  title           String
+  description     String
   /// null = dibuat sistem.
-  reporterId   String?        @map("reporter_id")
+  reporterId      String?           @map("reporter_id")
+  /// CUSTOMER | MERCHANT | COURIER | SYSTEM
+  reporterRole    String            @default("SYSTEM") @map("reporter_role")
+  /// Item pesanan yang bermasalah (OrderItem.id).
+  itemIds         String[]          @default([]) @map("item_ids")
+  /// "Refund diajukan" (06e).
+  requestedRefund Int?              @map("requested_refund")
+  resolution      TicketResolution?
+  refundAmount    Int?              @map("refund_amount")
+  refundFundedBy  RefundFunder?     @map("refund_funded_by")
+  /// Bagian refund yang ditanggung platform karena saldo mitra kurang.
+  platformCovered Int?              @map("platform_covered")
+  /// Hanya terlihat admin.
+  internalNote    String?           @map("internal_note")
+  /// Pesan keputusan untuk pelapor.
+  resolutionNote  String?           @map("resolution_note")
   /// 'order' | 'parcel'
-  subjectType  String         @map("subject_type")
-  subjectId    String         @map("subject_id")
-  subjectCode  String         @map("subject_code")
-  slaDueAt     DateTime       @map("sla_due_at")
-  resolvedAt   DateTime?      @map("resolved_at")
-  resolvedById String?        @map("resolved_by_id")
-  createdAt    DateTime       @default(now()) @map("created_at")
-  updatedAt    DateTime       @updatedAt @map("updated_at")
+  subjectType     String            @map("subject_type")
+  subjectId       String            @map("subject_id")
+  subjectCode     String            @map("subject_code")
+  slaDueAt        DateTime          @map("sla_due_at")
+  resolvedAt      DateTime?         @map("resolved_at")
+  resolvedById    String?           @map("resolved_by_id")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  photos TicketPhoto[]
 
   @@index([status, priority, slaDueAt])
   @@index([subjectType, subjectId])
@@ -1199,4 +1264,130 @@ model TripPoint {
   @@index([jobType, jobId, recordedAt])
   @@index([recordedAt])
   @@map("trip_points")
+}
+
+model TicketPhoto {
+  id       String @id @default(cuid())
+  ticketId String @map("ticket_id")
+  assetId  String @unique @map("asset_id")
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  asset  UploadedAsset @relation("TicketPhoto", fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+  @@map("ticket_photos")
+}
+
+// ───────────────────────────── Chat, ulasan, notifikasi (Fase 9) ─────────────────────────────
+
+enum ChatChannel {
+  CUSTOMER_COURIER
+  CUSTOMER_MERCHANT
+}
+
+/// Satu percakapan per pekerjaan per pasangan (07, M11, K05). Ditutup saat pekerjaan berakhir.
+model ChatThread {
+  id                 String          @id @default(cuid())
+  jobType            DispatchJobType @map("job_type")
+  jobId              String          @map("job_id")
+  jobCode            String          @map("job_code")
+  channel            ChatChannel
+  customerId         String          @map("customer_id")
+  /// Kurir, atau pemilik warung.
+  partnerId          String          @map("partner_id")
+  lastMessageAt      DateTime?       @map("last_message_at")
+  lastMessagePreview String?         @map("last_message_preview")
+  closedAt           DateTime?       @map("closed_at")
+  createdAt          DateTime        @default(now()) @map("created_at")
+
+  messages ChatMessage[]
+  reads    ChatRead[]
+
+  @@unique([jobType, jobId, channel])
+  @@index([customerId, lastMessageAt])
+  @@index([partnerId, lastMessageAt])
+  @@map("chat_threads")
+}
+
+model ChatMessage {
+  id         String   @id @default(cuid())
+  threadId   String   @map("thread_id")
+  senderId   String   @map("sender_id")
+  senderRole String   @map("sender_role")
+  body       String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@map("chat_messages")
+}
+
+model ChatRead {
+  threadId   String   @map("thread_id")
+  userId     String   @map("user_id")
+  lastReadAt DateTime @map("last_read_at")
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@id([threadId, userId])
+  @@map("chat_reads")
+}
+
+/// Ulasan warung (06b) — publik dengan nama depan + inisial. Balasan warung (M09).
+model ShopReview {
+  id         String    @id @default(cuid())
+  orderId    String    @unique @map("order_id")
+  shopId     String    @map("shop_id")
+  customerId String    @map("customer_id")
+  rating     Int
+  tags       String[]  @default([])
+  comment    String?
+  reply      String?
+  repliedAt  DateTime? @map("replied_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([shopId, createdAt])
+  @@map("shop_reviews")
+}
+
+/// Rating kurir (06b) — rincian hanya untuk tim Antarin.
+model CourierRating {
+  id         String          @id @default(cuid())
+  jobType    DispatchJobType @map("job_type")
+  jobId      String          @map("job_id")
+  courierId  String          @map("courier_id")
+  customerId String          @map("customer_id")
+  rating     Int
+  tags       String[]        @default([])
+  createdAt  DateTime        @default(now()) @map("created_at")
+
+  @@unique([jobType, jobId])
+  @@index([courierId, createdAt])
+  @@map("courier_ratings")
+}
+
+enum NotificationCategory {
+  ORDER
+  WALLET
+  PROMO
+  SYSTEM
+}
+
+/// Notifikasi in-app (13, K09) — juga didorong lewat socket event `notification`.
+model Notification {
+  id        String               @id @default(cuid())
+  userId    String               @map("user_id")
+  category  NotificationCategory
+  /// Kunci stabil, mis. "order.accepted".
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?            @map("read_at")
+  createdAt DateTime             @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@map("notifications")
 }

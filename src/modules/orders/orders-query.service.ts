@@ -413,6 +413,7 @@ export class OrdersQueryService implements OnModuleInit {
             name: shortName(users[i]?.name ?? ''),
             vehicle: v?.brand ?? '',
             plate: v?.plate ?? '',
+            rating: v?.rating ?? null,
             phone: users[i]?.phone ?? null,
           },
         ];

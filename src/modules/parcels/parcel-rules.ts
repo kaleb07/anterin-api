@@ -13,9 +13,16 @@ import {
  * SEARCHING_COURIER → NO_COURIER (15 menit)
  * SEARCHING_COURIER | ASSIGNED → CANCELLED_BY_CUSTOMER   ← sebelum paket diambil
  */
-export type ParcelActor = 'CUSTOMER' | 'COURIER' | 'SYSTEM';
+export type ParcelActor = 'CUSTOMER' | 'COURIER' | 'SYSTEM' | 'ADMIN';
 export type ParcelAction =
-  'ASSIGN' | 'EXPIRE' | 'CANCEL' | 'PICK_UP' | 'START_DELIVERY' | 'DELIVER';
+  | 'ASSIGN'
+  | 'EXPIRE'
+  | 'CANCEL'
+  | 'PICK_UP'
+  | 'START_DELIVERY'
+  | 'DELIVER'
+  | 'ADMIN_COMPLETE'
+  | 'ADMIN_CANCEL';
 
 export const PARCEL_TRANSITIONS: Record<
   ParcelAction,
@@ -34,9 +41,20 @@ export const PARCEL_TRANSITIONS: Record<
   START_DELIVERY: { from: ['PICKED_UP'], to: 'IN_TRANSIT', actor: 'COURIER' },
   /** Hanya bila PIN cocok. */
   DELIVER: { from: ['IN_TRANSIT'], to: 'DELIVERED', actor: 'COURIER' },
+  /** Keputusan tiket (mis. PIN terkunci): tandai diterima tanpa PIN, kurir dibayar. */
+  ADMIN_COMPLETE: { from: ['IN_TRANSIT'], to: 'DELIVERED', actor: 'ADMIN' },
+  ADMIN_CANCEL: {
+    from: ['SEARCHING_COURIER', 'ASSIGNED', 'PICKED_UP', 'IN_TRANSIT'],
+    to: 'CANCELLED_BY_ADMIN',
+    actor: 'ADMIN',
+  },
 };
 
-export const PARCEL_REFUND_ACTIONS: ReadonlySet<ParcelAction> = new Set(['EXPIRE', 'CANCEL']);
+export const PARCEL_REFUND_ACTIONS: ReadonlySet<ParcelAction> = new Set([
+  'EXPIRE',
+  'CANCEL',
+  'ADMIN_CANCEL',
+]);
 
 export const PARCEL_ACTIVE: readonly ParcelStatus[] = [
   'SEARCHING_COURIER',
@@ -44,7 +62,11 @@ export const PARCEL_ACTIVE: readonly ParcelStatus[] = [
   'PICKED_UP',
   'IN_TRANSIT',
 ];
-export const PARCEL_CANCELLED: readonly ParcelStatus[] = ['NO_COURIER', 'CANCELLED_BY_CUSTOMER'];
+export const PARCEL_CANCELLED: readonly ParcelStatus[] = [
+  'NO_COURIER',
+  'CANCELLED_BY_CUSTOMER',
+  'CANCELLED_BY_ADMIN',
+];
 
 export class IllegalParcelTransitionError extends Error {
   constructor(

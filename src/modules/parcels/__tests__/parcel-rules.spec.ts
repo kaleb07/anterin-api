@@ -50,7 +50,7 @@ describe('parcel state machine', () => {
           /* ilegal */
         }
       }
-    expect(legal).toBe(7);
+    expect(legal).toBe(12);
   });
 
   it('aktor salah ditolak', () => {

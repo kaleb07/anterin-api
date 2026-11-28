@@ -117,6 +117,15 @@ export const DEFAULT_EMAIL_TEMPLATES = {
     ),
     variables: ['name', 'code', 'amount', 'bank', 'reason'],
   },
+  'ticket.resolved': {
+    subject: 'Laporan {{code}}: {{title}}',
+    html: layout(
+      '{{title}}',
+      `<p style="margin:0 0 12px">Hai {{name}}, admin sudah meninjau laporan <b>{{code}}</b>.</p>
+<p style="margin:0;background:#F6F7F2;border-radius:12px;padding:12px">{{message}}</p>`,
+    ),
+    variables: ['name', 'code', 'title', 'message'],
+  },
 } satisfies Record<string, EmailTemplate>;
 
 export type EmailTemplateKey = keyof typeof DEFAULT_EMAIL_TEMPLATES;

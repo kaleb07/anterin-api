@@ -35,6 +35,8 @@ import {
   MerchantOrdersQueryDto,
   OrderResponse,
   RejectOrderDto,
+  RemoveItemsDto,
+  RemoveItemsResponse,
 } from './dto/order.dto';
 import { OrdersQueryService } from './orders-query.service';
 import { OrdersService } from './orders.service';
@@ -202,6 +204,25 @@ export class MerchantOrdersController {
   ): Promise<MerchantOrderResponse> {
     await this.orders.handOver(await this.query.merchant(u.id), id);
     return this.query.getForMerchant(u.id, id);
+  }
+
+  @Post(':id/remove-items')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Kendala "Menu habis" → "Hapus & lanjutkan" (M13)',
+    description:
+      'Hanya saat Diterima/Dimasak. Selisih dikembalikan ke saldo pelanggan otomatis; `dryRun` untuk pratinjau.',
+  })
+  @ApiOkResponse({ type: RemoveItemsResponse })
+  async removeItems(
+    @CurrentUser() u: AuthUser,
+    @Param('id', CUID) id: string,
+    @Body() dto: RemoveItemsDto,
+  ): Promise<RemoveItemsResponse> {
+    return this.orders.removeItems(await this.query.merchant(u.id), id, dto.itemIds, {
+      dryRun: dto.dryRun,
+      note: dto.note,
+    });
   }
 
   @Post(':id/acknowledge-cancel')

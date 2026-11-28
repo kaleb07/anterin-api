@@ -15,6 +15,7 @@ import { QuoteService } from '@/modules/pricing/quote.service';
 import { PromoRedemptionsService } from '@/modules/promos/promo-redemptions.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
+import { NotificationsService, rupiah } from '@/modules/notifications/notifications.service';
 import { UsersService } from '@/modules/users/users.service';
 import type { CheckoutDto } from './dto/order.dto';
 import { settlementLines, splitOrder } from './order-settlement';
@@ -53,6 +54,7 @@ const TIMESTAMP_OF: Partial<Record<OrderStatus, keyof Order>> = {
   REJECTED: 'cancelledAt',
   AUTO_CANCELLED: 'cancelledAt',
   CANCELLED_BY_CUSTOMER: 'cancelledAt',
+  CANCELLED_BY_ADMIN: 'cancelledAt',
 };
 
 /**
@@ -75,6 +77,7 @@ export class OrdersService {
     private readonly settings: SettingsService,
     @InjectQueue(QueueName.ORDERS) private readonly queue: Queue<OrderJob>,
     private readonly events: EventEmitter2,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ───────────── Checkout (04b) ─────────────
@@ -289,6 +292,151 @@ export class OrdersService {
     return this.transition(actor, id, 'DELIVER');
   }
 
+  /** Keputusan tiket: "Selesaikan order" — warung & kurir dibayar (hanya setelah diambil kurir). */
+  adminComplete(adminId: string, id: string, note?: string): Promise<Order> {
+    return this.transition(
+      { role: 'ADMIN', userId: adminId, scope: {} },
+      id,
+      'ADMIN_COMPLETE',
+      {},
+      note,
+    );
+  }
+
+  /** Keputusan tiket: "Batalkan pesanan" — semua dana kembali ke pelanggan. */
+  adminCancel(adminId: string, id: string, note: string): Promise<Order> {
+    return this.transition(
+      { role: 'ADMIN', userId: adminId, scope: {} },
+      id,
+      'ADMIN_CANCEL',
+      { cancelNote: note },
+      note,
+    );
+  }
+
+  /**
+   * M13 "Menu habis → Hapus & lanjutkan": item dihapus saat ACCEPTED/COOKING, selisih dikembalikan
+   * dari saldo ditahan. Diskon promo keranjang disesuaikan proporsional (promo tetap berlaku walau
+   * min. belanja tidak lagi terpenuhi); ongkir & potongan ongkir tidak berubah; pembagian hasil
+   * dihitung ulang dengan persen yang dibekukan saat checkout.
+   */
+  async removeItems(
+    actor: ActorRef,
+    id: string,
+    orderItemIds: string[],
+    opts: { dryRun?: boolean; note?: string } = {},
+  ): Promise<{ refund: number; total: number; merchantEarning: number; removedItemIds: string[] }> {
+    const order = await this.prisma.order.findFirst({
+      where: { AND: [actor.scope, { id }] },
+      include: { items: true },
+    });
+    if (!order) throw new NotFoundException();
+    if (order.status !== 'ACCEPTED' && order.status !== 'COOKING') throw this.invalid(order.status);
+    const active = order.items.filter((i) => !i.removedAt);
+    const ids = [...new Set(orderItemIds)];
+    if (!ids.length || ids.some((x) => !active.find((i) => i.id === x))) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        'Data yang dikirim tidak valid.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'itemIds', messages: ['Pilih menu yang ada di pesanan ini.'] }],
+      );
+    }
+    const remaining = active.filter((i) => !ids.includes(i.id));
+    if (!remaining.length) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        'Data yang dikirim tidak valid.',
+        HttpStatus.BAD_REQUEST,
+        [
+          {
+            field: 'itemIds',
+            messages: ['Semua menu habis? Tolak pesanan agar saldo pelanggan kembali penuh.'],
+          },
+        ],
+      );
+    }
+    const subtotal = remaining.reduce((s, i) => s + i.lineTotal, 0);
+    const originalSubtotal = remaining.reduce((s, i) => s + i.unitPrice * i.qty, 0);
+    const itemDiscount =
+      order.subtotal > 0 ? Math.round((order.itemDiscount * subtotal) / order.subtotal) : 0;
+    const split = splitOrder({
+      subtotal,
+      itemDiscount,
+      deliveryFee: order.deliveryFee,
+      deliveryDiscount: order.deliveryDiscount,
+      commissionPct: order.commissionPct,
+      courierCutPct: order.courierCutPct,
+    });
+    const refund = order.total - split.total;
+    const preview = {
+      refund,
+      total: split.total,
+      merchantEarning: split.merchantEarning,
+      removedItemIds: ids,
+    };
+    if (opts.dryRun) return preview;
+
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.order.updateMany({
+        where: { id, status: { in: ['ACCEPTED', 'COOKING'] }, total: order.total },
+        data: {
+          originalSubtotal,
+          subtotal,
+          itemDiscount,
+          total: split.total,
+          merchantEarning: split.merchantEarning,
+          courierEarning: split.courierEarning,
+          platformEarning: split.platformEarning,
+        },
+      });
+      if (r.count !== 1) throw this.invalid(order.status); // keduluan perubahan lain
+      await tx.orderItem.updateMany({
+        where: { id: { in: ids }, orderId: id },
+        data: { removedAt: new Date() },
+      });
+      await tx.orderEvent.create({
+        data: {
+          orderId: id,
+          fromStatus: order.status,
+          toStatus: order.status,
+          actorId: actor.userId,
+          actorRole: actor.role,
+          note: `ITEMS_REMOVED:${ids.join(',')}${opts.note ? ` — ${opts.note}` : ''}`,
+        },
+      });
+      if (refund > 0) {
+        await this.ledger.post(
+          {
+            type: 'ORDER_ADJUSTED',
+            idempotencyKey: `order:remove-items:${id}:${[...ids].sort().join(',')}`,
+            description: `Menu habis, selisih ${order.code} dikembalikan`,
+            reference: { type: 'order', id, code: order.code },
+            createdById: actor.userId ?? undefined,
+            lines: [
+              { account: { userId: order.customerId, type: 'USER_HELD' }, debit: refund },
+              { account: { userId: order.customerId, type: 'USER_AVAILABLE' }, credit: refund },
+            ],
+          },
+          tx,
+        );
+      }
+    });
+
+    const names = order.items
+      .filter((i) => ids.includes(i.id))
+      .map((i) => i.name)
+      .join(', ');
+    await this.notifications.notify(order.customerId, {
+      category: 'ORDER',
+      type: 'order.items_removed',
+      title: 'Ada menu yang habis',
+      body: `${names} dihapus dari ${order.code}. Selisih ${rupiah(refund)} dikembalikan ke saldo.`,
+      data: { type: 'FOOD', id, code: order.code },
+    });
+    return preview;
+  }
+
   /** Job 5 menit / sapuan berkala. false bila pesanan sudah direspons warung. */
   async autoCancel(id: string, now: Date = new Date()): Promise<boolean> {
     const order = await this.prisma.order.findUnique({
@@ -427,7 +575,9 @@ export class OrdersService {
         },
       });
       if (REFUND_ACTIONS.has(action)) await this.refund(tx, order, actor.userId);
-      if (action === 'DELIVER') await this.settle(tx, order, actor.userId);
+      if (action === 'DELIVER' || action === 'ADMIN_COMPLETE') {
+        await this.settle(tx, order, actor.userId);
+      }
       return tx.order.findUniqueOrThrow({ where: { id } });
     });
 

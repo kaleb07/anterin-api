@@ -205,18 +205,42 @@ export class PartnerApplicationsService {
   /** Kendaraan kurir untuk ditampilkan ke pelanggan/warung ("Honda Beat · D 4821 XY"). */
   async courierVehicles(
     courierIds: string[],
-  ): Promise<Map<string, { brand: string; plate: string; color: string }>> {
+  ): Promise<Map<string, { brand: string; plate: string; color: string; rating: number | null }>> {
     if (!courierIds.length) return new Map();
     const rows = await this.prisma.partnerApplication.findMany({
       where: { userId: { in: courierIds }, type: 'COURIER' },
-      select: { userId: true, vehicleBrand: true, vehiclePlate: true, vehicleColor: true },
+      select: {
+        userId: true,
+        vehicleBrand: true,
+        vehiclePlate: true,
+        vehicleColor: true,
+        ratingSum: true,
+        ratingCount: true,
+      },
     });
     return new Map(
       rows.map((r) => [
         r.userId,
-        { brand: r.vehicleBrand ?? '', plate: r.vehiclePlate ?? '', color: r.vehicleColor ?? '' },
+        {
+          brand: r.vehicleBrand ?? '',
+          plate: r.vehiclePlate ?? '',
+          color: r.vehicleColor ?? '',
+          rating: r.ratingCount ? Math.round((r.ratingSum / r.ratingCount) * 10) / 10 : null,
+        },
       ]),
     );
+  }
+
+  /** Rating kurir baru (Fase 9) — rata-rata tampil ke pelanggan ("★ 4,8"). */
+  async addCourierRating(
+    courierId: string,
+    stars: number,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    await tx.partnerApplication.updateMany({
+      where: { userId: courierId, type: 'COURIER' },
+      data: { ratingSum: { increment: stars }, ratingCount: { increment: 1 } },
+    });
   }
 
   async purgeAbandonedDrafts(olderThan: Date): Promise<number> {

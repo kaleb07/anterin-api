@@ -18,6 +18,7 @@ const CUSTOMER_LABEL: Record<OrderStatus, string> = {
   REJECTED: 'Ditolak warung',
   AUTO_CANCELLED: 'Batal otomatis',
   CANCELLED_BY_CUSTOMER: 'Dibatalkan',
+  CANCELLED_BY_ADMIN: 'Dibatalkan admin',
 };
 
 const MERCHANT_LABEL: Record<OrderStatus, string> = {
@@ -30,6 +31,7 @@ const MERCHANT_LABEL: Record<OrderStatus, string> = {
   REJECTED: 'Ditolak',
   AUTO_CANCELLED: 'Batal otomatis',
   CANCELLED_BY_CUSTOMER: 'Dibatalkan pelanggan',
+  CANCELLED_BY_ADMIN: 'Dibatalkan admin',
 };
 
 const COURIER_LABEL: Record<OrderStatus, string> = {
@@ -115,6 +117,7 @@ export function timeline(o: TimelineOrder): OrderTimelineStep[] {
 
 export function itemResponse(i: OrderItem): OrderItemResponse {
   return {
+    id: i.id,
     menuItemId: i.menuItemId,
     name: i.name,
     qty: i.qty,
@@ -122,6 +125,7 @@ export function itemResponse(i: OrderItem): OrderItemResponse {
     effectiveUnitPrice: i.effectiveUnitPrice,
     lineTotal: i.lineTotal,
     note: i.note,
+    removed: i.removedAt !== null,
   };
 }
 

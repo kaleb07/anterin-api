@@ -1,0 +1,314 @@
+import { HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import type { Redis } from 'ioredis';
+import { ErrorCode } from '@/common/constants/error-codes';
+import { JOB_STATUS_EVENT, type JobStatusEvent, type JobType } from '@/common/events/job-events';
+import { AppException } from '@/common/exceptions/app.exception';
+import { PrismaService } from '@/infrastructure/prisma/prisma.service';
+import type { ChatMessage, ChatThread } from '@/infrastructure/prisma/generated/client';
+import type { ChatChannel } from '@/infrastructure/prisma/generated/enums';
+import { RealtimeService } from '@/infrastructure/realtime/realtime.service';
+import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
+import { shortName } from '@/modules/orders/order-presenter';
+import { TERMINAL_STATUSES } from '@/modules/orders/order-state-machine';
+import { OrdersQueryService } from '@/modules/orders/orders-query.service';
+import { PARCEL_CANCELLED } from '@/modules/parcels/parcel-rules';
+import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
+import { ShopsService } from '@/modules/shops/shops.service';
+import { UsersService } from '@/modules/users/users.service';
+
+/** Maks pesan per user per menit (anti-spam). */
+export const CHAT_RATE_PER_MIN = 30;
+export const CHAT_MAX_LENGTH = 1000;
+
+interface Participants {
+  code: string;
+  customerId: string;
+  courierId: string | null;
+  merchantId: string | null;
+  shopName: string | null;
+  ended: boolean;
+}
+
+export interface ChatMessageResponse {
+  id: string;
+  threadId: string;
+  senderId: string;
+  senderRole: string;
+  /** Pesan milik user yang meminta. */
+  mine: boolean;
+  body: string;
+  createdAt: Date;
+}
+
+export interface ChatThreadResponse {
+  id: string;
+  type: JobType;
+  jobId: string;
+  code: string;
+  channel: ChatChannel;
+  counterpart: { id: string; name: string; role: 'CUSTOMER' | 'COURIER' | 'MERCHANT' };
+  lastMessage: string | null;
+  lastMessageAt: Date | null;
+  unread: number;
+  closed: boolean;
+}
+
+/**
+ * Chat per pesanan (07, M11, K05): pelanggan↔kurir & pelanggan↔warung. Disimpan di DB, didorong
+ * lewat socket event `chat:message`, dan ditutup otomatis saat pesanan/kiriman berakhir.
+ */
+@Injectable()
+export class ChatService {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    private readonly realtime: RealtimeService,
+    private readonly orders: OrdersQueryService,
+    private readonly parcels: ParcelsQueryService,
+    private readonly shops: ShopsService,
+    private readonly users: UsersService,
+  ) {}
+
+  /** Buka (atau ambil) percakapan untuk sebuah pesanan. 404 bila user bukan peserta. */
+  async open(
+    userId: string,
+    type: JobType,
+    jobId: string,
+    channel: ChatChannel,
+  ): Promise<ChatThreadResponse> {
+    const p = await this.participants(type, jobId);
+    if (!p) throw new NotFoundException();
+    if (type === 'PARCEL' && channel === 'CUSTOMER_MERCHANT') {
+      throw new AppException(
+        ErrorCode.CHAT_UNAVAILABLE,
+        'Kiriman barang tidak punya warung.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    const partnerId = channel === 'CUSTOMER_COURIER' ? p.courierId : p.merchantId;
+    if (userId !== p.customerId && userId !== partnerId) throw new NotFoundException();
+    if (!partnerId) {
+      throw new AppException(
+        ErrorCode.CHAT_UNAVAILABLE,
+        'Kurir belum ditugaskan.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    const thread = await this.prisma.chatThread.upsert({
+      where: { jobType_jobId_channel: { jobType: type, jobId, channel } },
+      create: {
+        jobType: type,
+        jobId,
+        jobCode: p.code,
+        channel,
+        customerId: p.customerId,
+        partnerId,
+        closedAt: p.ended ? new Date() : null,
+      },
+      update: {},
+    });
+    return (await this.toThreads(userId, [thread]))[0];
+  }
+
+  async list(userId: string): Promise<ChatThreadResponse[]> {
+    const threads = await this.prisma.chatThread.findMany({
+      where: { OR: [{ customerId: userId }, { partnerId: userId }] },
+      orderBy: [{ lastMessageAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+      take: 100,
+    });
+    return this.toThreads(userId, threads);
+  }
+
+  async messages(
+    userId: string,
+    threadId: string,
+    q: { before?: Date; limit: number },
+  ): Promise<ChatMessageResponse[]> {
+    await this.ownedThread(userId, threadId);
+    const rows = await this.prisma.chatMessage.findMany({
+      where: { threadId, ...(q.before && { createdAt: { lt: q.before } }) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: q.limit,
+    });
+    return rows.reverse().map((m) => toMessage(m, userId));
+  }
+
+  async send(
+    user: { id: string; role: string },
+    threadId: string,
+    rawBody: string,
+  ): Promise<ChatMessageResponse> {
+    const thread = await this.ownedThread(user.id, threadId);
+    const body = rawBody.trim();
+    if (!body || body.length > CHAT_MAX_LENGTH) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        'Data yang dikirim tidak valid.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'body', messages: [`Pesan 1–${CHAT_MAX_LENGTH} karakter.`] }],
+      );
+    }
+    if (thread.closedAt || (await this.participants(thread.jobType, thread.jobId))?.ended) {
+      if (!thread.closedAt) await this.close(thread.jobType, thread.jobId);
+      throw new AppException(
+        ErrorCode.CHAT_CLOSED,
+        'Chat ditutup karena pesanan sudah selesai.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    const rateKey = `chat:rate:${user.id}`;
+    const count = await this.redis.incr(rateKey);
+    if (count === 1) await this.redis.expire(rateKey, 60);
+    if (count > CHAT_RATE_PER_MIN) {
+      throw new AppException(
+        ErrorCode.TOO_MANY_REQUESTS,
+        'Terlalu banyak pesan, coba lagi sebentar.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const now = new Date();
+    const message = await this.prisma.$transaction(async (tx) => {
+      const m = await tx.chatMessage.create({
+        data: { threadId, senderId: user.id, senderRole: user.role, body, createdAt: now },
+      });
+      await tx.chatThread.update({
+        where: { id: threadId },
+        data: { lastMessageAt: now, lastMessagePreview: body.slice(0, 120) },
+      });
+      await tx.chatRead.upsert({
+        where: { threadId_userId: { threadId, userId: user.id } },
+        create: { threadId, userId: user.id, lastReadAt: now },
+        update: { lastReadAt: now },
+      });
+      return m;
+    });
+    for (const id of [thread.customerId, thread.partnerId]) {
+      this.realtime.toUser(id, 'chat:message', toMessage(message, id));
+    }
+    return toMessage(message, user.id);
+  }
+
+  async markRead(userId: string, threadId: string): Promise<void> {
+    await this.ownedThread(userId, threadId);
+    const now = new Date();
+    await this.prisma.chatRead.upsert({
+      where: { threadId_userId: { threadId, userId } },
+      create: { threadId, userId, lastReadAt: now },
+      update: { lastReadAt: now },
+    });
+  }
+
+  /** Pesanan/kiriman berakhir → chat ditutup (07: "chat ditutup"). */
+  @OnEvent(JOB_STATUS_EVENT)
+  async onJobStatus(e: JobStatusEvent): Promise<void> {
+    if (isEnded(e.type, e.status)) await this.close(e.type, e.id);
+  }
+
+  private async close(type: JobType, jobId: string): Promise<void> {
+    const threads = await this.prisma.chatThread.findMany({
+      where: { jobType: type, jobId, closedAt: null },
+    });
+    if (!threads.length) return;
+    await this.prisma.chatThread.updateMany({
+      where: { id: { in: threads.map((t) => t.id) } },
+      data: { closedAt: new Date() },
+    });
+    for (const t of threads) {
+      for (const id of [t.customerId, t.partnerId])
+        this.realtime.toUser(id, 'chat:closed', { threadId: t.id });
+    }
+  }
+
+  private async ownedThread(userId: string, threadId: string): Promise<ChatThread> {
+    const t = await this.prisma.chatThread.findFirst({
+      where: { id: threadId, OR: [{ customerId: userId }, { partnerId: userId }] },
+    });
+    if (!t) throw new NotFoundException();
+    return t;
+  }
+
+  private async participants(type: JobType, jobId: string): Promise<Participants | null> {
+    if (type === 'FOOD') {
+      const o = await this.orders.getById(jobId).catch(() => null);
+      if (!o) return null;
+      return {
+        code: o.code,
+        customerId: o.customerId,
+        courierId: o.courierId,
+        merchantId: (await this.shops.pickupInfo(o.shopId)).ownerId,
+        shopName: o.shopName,
+        ended: isEnded('FOOD', o.status),
+      };
+    }
+    const p = (await this.parcels.byIds([jobId]))[0];
+    if (!p) return null;
+    return {
+      code: p.code,
+      customerId: p.senderId,
+      courierId: p.courierId,
+      merchantId: null,
+      shopName: null,
+      ended: isEnded('PARCEL', p.status),
+    };
+  }
+
+  private async toThreads(userId: string, threads: ChatThread[]): Promise<ChatThreadResponse[]> {
+    if (!threads.length) return [];
+    const unread = await this.prisma.$queryRaw<{ thread_id: string; n: bigint }[]>`
+      SELECT m.thread_id, count(*) AS n
+      FROM chat_messages m
+      LEFT JOIN chat_reads r ON r.thread_id = m.thread_id AND r.user_id = ${userId}
+      WHERE m.thread_id = ANY(${threads.map((t) => t.id)}) AND m.sender_id <> ${userId}
+        AND (r.last_read_at IS NULL OR m.created_at > r.last_read_at)
+      GROUP BY m.thread_id`;
+    const unreadBy = new Map(unread.map((u) => [u.thread_id, Number(u.n)]));
+    return Promise.all(
+      threads.map(async (t) => {
+        const iAmCustomer = t.customerId === userId;
+        let counterpart: ChatThreadResponse['counterpart'];
+        if (!iAmCustomer) {
+          const c = await this.users.findById(t.customerId);
+          counterpart = { id: t.customerId, name: shortName(c?.name ?? ''), role: 'CUSTOMER' };
+        } else if (t.channel === 'CUSTOMER_COURIER') {
+          const c = await this.users.findById(t.partnerId);
+          counterpart = { id: t.partnerId, name: shortName(c?.name ?? ''), role: 'COURIER' };
+        } else {
+          const p = await this.participants(t.jobType, t.jobId);
+          counterpart = { id: t.partnerId, name: p?.shopName ?? '', role: 'MERCHANT' };
+        }
+        return {
+          id: t.id,
+          type: t.jobType,
+          jobId: t.jobId,
+          code: t.jobCode,
+          channel: t.channel,
+          counterpart,
+          lastMessage: t.lastMessagePreview,
+          lastMessageAt: t.lastMessageAt,
+          unread: unreadBy.get(t.id) ?? 0,
+          closed: t.closedAt !== null,
+        };
+      }),
+    );
+  }
+}
+
+function isEnded(type: JobType, status: string): boolean {
+  return type === 'FOOD'
+    ? (TERMINAL_STATUSES as readonly string[]).includes(status)
+    : status === 'DELIVERED' || (PARCEL_CANCELLED as readonly string[]).includes(status);
+}
+
+function toMessage(m: ChatMessage, viewerId: string): ChatMessageResponse {
+  return {
+    id: m.id,
+    threadId: m.threadId,
+    senderId: m.senderId,
+    senderRole: m.senderRole,
+    mine: m.senderId === viewerId,
+    body: m.body,
+    createdAt: m.createdAt,
+  };
+}

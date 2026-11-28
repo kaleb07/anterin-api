@@ -47,7 +47,7 @@ describe('order state machine', () => {
   });
 
   it('aktor yang salah selalu ditolak, walau statusnya cocok', () => {
-    const actors: OrderActor[] = ['CUSTOMER', 'MERCHANT', 'COURIER', 'SYSTEM'];
+    const actors: OrderActor[] = ['CUSTOMER', 'MERCHANT', 'COURIER', 'SYSTEM', 'ADMIN'];
     for (const a of ACTIONS) {
       for (const actor of actors.filter((x) => x !== TRANSITIONS[a].actor)) {
         const e = (() => {
@@ -75,7 +75,7 @@ describe('order state machine', () => {
         }
       }
     }
-    expect(legal).toBe(9);
+    expect(legal).toBe(15);
   });
 
   it('availableActions untuk tombol FE', () => {

@@ -72,6 +72,7 @@ const TIMESTAMP_OF: Partial<Record<ParcelStatus, keyof Parcel>> = {
   DELIVERED: 'deliveredAt',
   NO_COURIER: 'cancelledAt',
   CANCELLED_BY_CUSTOMER: 'cancelledAt',
+  CANCELLED_BY_ADMIN: 'cancelledAt',
 };
 
 /**
@@ -273,6 +274,28 @@ export class ParcelsService {
     return this.transition(actor, id, 'START_DELIVERY');
   }
 
+  /** Keputusan tiket (mis. PIN terkunci): tandai diterima tanpa PIN, kurir dibayar. */
+  adminComplete(adminId: string, id: string, note?: string): Promise<Parcel> {
+    return this.transition(
+      { role: 'ADMIN', userId: adminId, scope: {} },
+      id,
+      'ADMIN_COMPLETE',
+      {},
+      note,
+    );
+  }
+
+  /** Keputusan tiket: batalkan kiriman, ongkir kembali penuh ke pengirim. */
+  adminCancel(adminId: string, id: string, note: string): Promise<Parcel> {
+    return this.transition(
+      { role: 'ADMIN', userId: adminId, scope: {} },
+      id,
+      'ADMIN_CANCEL',
+      { cancelNote: note },
+      note,
+    );
+  }
+
   /**
    * "Serahkan (PIN)": selesai hanya bila PIN cocok. Salah → percobaan bertambah (tersimpan walau
    * request gagal); salah ke-5 → terkunci + tiket otomatis prioritas tinggi.
@@ -446,10 +469,12 @@ export class ParcelsService {
       });
       if (inTx) await inTx(tx);
       if (PARCEL_REFUND_ACTIONS.has(action)) await this.refund(tx, p, actor.userId);
-      if (action === 'DELIVER') await this.settle(tx, p, actor.userId);
+      if (action === 'DELIVER' || action === 'ADMIN_COMPLETE')
+        await this.settle(tx, p, actor.userId);
       return tx.parcel.findUniqueOrThrow({ where: { id } });
     });
-    if (action === 'CANCEL') await this.removeJob(`parcel-expire-${id}`);
+    if (action === 'CANCEL' || action === 'ADMIN_CANCEL')
+      await this.removeJob(`parcel-expire-${id}`);
     this.emit(updated, p.status, action === 'ASSIGN');
     return updated;
   }

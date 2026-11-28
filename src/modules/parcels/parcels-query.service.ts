@@ -39,6 +39,7 @@ const SENDER_LABEL: Record<ParcelStatus, string> = {
   DELIVERED: 'Selesai',
   NO_COURIER: 'Kurir tidak ditemukan',
   CANCELLED_BY_CUSTOMER: 'Dibatalkan',
+  CANCELLED_BY_ADMIN: 'Dibatalkan admin',
 };
 const COURIER_LABEL: Record<ParcelStatus, string> = {
   ...SENDER_LABEL,
@@ -336,6 +337,7 @@ export class ParcelsQueryService implements OnModuleInit {
           name: shortName(users[i]?.name ?? ''),
           vehicle: vehicles.get(id)?.brand ?? '',
           plate: vehicles.get(id)?.plate ?? '',
+          rating: vehicles.get(id)?.rating ?? null,
           phone: users[i]?.phone ?? null,
         },
       ]),

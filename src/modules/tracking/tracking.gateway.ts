@@ -15,7 +15,8 @@ import {
   type AccessTokenVerifier,
 } from '@/common/guards/access-token-verifier';
 import type { AuthUser } from '@/common/types/auth-user';
-import { RealtimeService, jobRoom, userRoom } from './realtime.service';
+import { RealtimeService, jobRoom, userRoom } from '@/infrastructure/realtime/realtime.service';
+import { ChatService } from '@/modules/chat/chat.service';
 import { type IngestResult, TrackingService } from './tracking.service';
 
 class SubscribeDto {
@@ -24,6 +25,14 @@ class SubscribeDto {
 
   @IsString()
   id!: string;
+}
+
+class ChatSendDto {
+  @IsString()
+  threadId!: string;
+
+  @IsString()
+  body!: string;
 }
 
 export class LocationUpdateDto {
@@ -78,6 +87,7 @@ export class TrackingGateway implements OnGatewayInit {
     @Inject(ACCESS_TOKEN_VERIFIER) private readonly verifier: AccessTokenVerifier,
     private readonly realtime: RealtimeService,
     private readonly tracking: TrackingService,
+    private readonly chat: ChatService,
   ) {}
 
   afterInit(ns: Namespace): void {
@@ -123,6 +133,19 @@ export class TrackingGateway implements OnGatewayInit {
     if (!dto) return { ok: false, reason: 'INVALID' };
     await socket.leave(jobRoom(dto.type, dto.id));
     return { ok: true };
+  }
+
+  /** Kirim chat lewat socket (sama dengan POST /chats/:id/messages). */
+  @SubscribeMessage('chat:send')
+  async chatSend(@ConnectedSocket() socket: Socket, @MessageBody() body: unknown) {
+    const dto = await parse(ChatSendDto, body);
+    if (!dto) return { ok: false, reason: 'INVALID' };
+    try {
+      return { ok: true, message: await this.chat.send(userOf(socket), dto.threadId, dto.body) };
+    } catch (err) {
+      const code = (err as { getResponse?: () => { code?: string } }).getResponse?.().code;
+      return { ok: false, reason: code ?? 'ERROR' };
+    }
   }
 
   @SubscribeMessage('location:update')

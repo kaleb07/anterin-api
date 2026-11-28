@@ -10,7 +10,7 @@ import { WorkAreasService, type WorkAreaPresence } from '@/modules/couriers/work
 import { type CourierJob, OrdersQueryService } from '@/modules/orders/orders-query.service';
 import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
 import { type CourierFix, CourierPresenceService } from './courier-presence.service';
-import { RealtimeService } from './realtime.service';
+import { RealtimeService } from '@/infrastructure/realtime/realtime.service';
 
 /** Kurir mengirim lokasi paling cepat 1×/4 dtk. */
 export const LOCATION_MIN_INTERVAL_MS = 4_000;
@@ -23,7 +23,8 @@ export const TRIP_SAMPLE_SEC = 30;
 /** ETA dihitung ulang maks 1×/60 dtk per pekerjaan (hemat kuota Routes API). */
 export const ETA_INTERVAL_SEC = 60;
 const WORK_AREA_CHECK_SEC = 30;
-const JOBS_CACHE_SEC = 15;
+/** Dibuang otomatis saat status pekerjaan kurir berubah (onJobStatus). */
+const JOBS_CACHE_SEC = 60;
 
 export type LocationRejectReason = 'OFFLINE' | 'TOO_FREQUENT' | 'IMPLAUSIBLE_JUMP';
 

@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -113,6 +114,36 @@ export class AcceptOrderDto {
   prepMinutes!: (typeof PREP_MINUTES)[number];
 }
 
+/** M13 "Menu habis → Hapus & lanjutkan". */
+export class RemoveItemsDto {
+  @ApiProperty({ type: [String], description: 'id baris pesanan (items[].id) yang habis' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  itemIds!: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'true = hanya hitung pratinjau ("Dikembalikan ke saldo pelanggan", "Pendapatan warung jadi")',
+  })
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+
+  @ApiPropertyOptional({ description: 'Keterangan (opsional)' })
+  @IsOptional()
+  @IsTrimmedString(1, 200)
+  note?: string;
+}
+
+export class RemoveItemsResponse {
+  @ApiProperty({ example: 24000, description: 'Dikembalikan ke saldo pelanggan' }) refund!: number;
+  @ApiProperty() total!: number;
+  @ApiProperty({ example: 7200, description: 'Pendapatan warung jadi' }) merchantEarning!: number;
+  @ApiProperty({ type: [String] }) removedItemIds!: string[];
+}
+
 export class RejectOrderDto {
   @ApiProperty({ example: 'Bahan habis' })
   @IsTrimmedString(3, 200)
@@ -154,6 +185,8 @@ export class CourierOrdersQueryDto extends PaginationQueryDto {
 // ───────────── Respons ─────────────
 
 export class OrderItemResponse {
+  @ApiProperty({ description: 'id baris pesanan (dipakai hapus item & laporan kendala)' })
+  id!: string;
   @ApiProperty() menuItemId!: string;
   @ApiProperty() name!: string;
   @ApiProperty() qty!: number;
@@ -161,6 +194,8 @@ export class OrderItemResponse {
   @ApiProperty({ description: 'Setelah harga spesial' }) effectiveUnitPrice!: number;
   @ApiProperty() lineTotal!: number;
   @ApiProperty({ nullable: true, type: String }) note!: string | null;
+  @ApiProperty({ description: 'Dihapus warung (menu habis) — tidak dihitung di total' })
+  removed!: boolean;
 }
 
 export class OrderDeliveryResponse {
@@ -179,6 +214,13 @@ export class OrderCourierResponse {
   @ApiProperty({ example: 'Andi P.' }) name!: string;
   @ApiProperty({ example: 'Honda Beat' }) vehicle!: string;
   @ApiProperty({ example: 'D 4821 XY' }) plate!: string;
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    example: 4.8,
+    description: 'Rata-rata rating kurir',
+  })
+  rating!: number | null;
   @ApiProperty({ nullable: true, type: String, description: 'Untuk tombol telepon' }) phone!:
     string | null;
 }

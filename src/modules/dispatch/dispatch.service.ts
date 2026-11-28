@@ -17,7 +17,7 @@ import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
 import { ParcelsService } from '@/modules/parcels/parcels.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
-import { RealtimeService } from '@/modules/tracking/realtime.service';
+import { RealtimeService } from '@/infrastructure/realtime/realtime.service';
 import type { OfferResponse } from './dispatch.dto';
 
 /** Radius bertahap dari titik jemput (task.md Fase 8). */
@@ -30,8 +30,8 @@ export const RETRY_DELAY_MS = 30_000;
 const EXCLUDE_WINDOW_MS = 10 * 60_000;
 
 const TERMINAL: Record<JobType, readonly string[]> = {
-  FOOD: ['DELIVERED', 'REJECTED', 'AUTO_CANCELLED', 'CANCELLED_BY_CUSTOMER'],
-  PARCEL: ['DELIVERED', 'NO_COURIER', 'CANCELLED_BY_CUSTOMER'],
+  FOOD: ['DELIVERED', 'REJECTED', 'AUTO_CANCELLED', 'CANCELLED_BY_CUSTOMER', 'CANCELLED_BY_ADMIN'],
+  PARCEL: ['DELIVERED', 'NO_COURIER', 'CANCELLED_BY_CUSTOMER', 'CANCELLED_BY_ADMIN'],
 };
 
 interface DispatchJob {
@@ -316,7 +316,7 @@ export class DispatchService {
         courierEarning: o.courierEarning,
         distanceMeters: o.distanceMeters,
         travelMinutes: o.travelMinutes,
-        itemCount: o.items.reduce((s, i) => s + i.qty, 0),
+        itemCount: o.items.filter((i) => !i.removedAt).reduce((s, i) => s + i.qty, 0),
       };
     }
     const p = (await this.parcelsQuery.byIds([id]))[0];

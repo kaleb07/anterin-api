@@ -6,6 +6,7 @@ import { PartnersModule } from '@/modules/partners/partners.module';
 import { PricingModule } from '@/modules/pricing/pricing.module';
 import { PromoRulesModule } from '@/modules/promos/promo-rules.module';
 import { ShopsModule } from '@/modules/shops/shops.module';
+import { NotificationsModule } from '@/modules/notifications/notifications.module';
 import { UsersModule } from '@/modules/users/users.module';
 import {
   CourierOrdersController,
@@ -25,6 +26,7 @@ import { OrdersService } from './orders.service';
     AddressesModule,
     UsersModule,
     PartnersModule,
+    NotificationsModule,
   ],
   controllers: [CustomerOrdersController, MerchantOrdersController, CourierOrdersController],
   providers: [OrdersService, OrdersQueryService, OrdersProcessor],

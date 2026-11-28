@@ -15,6 +15,7 @@ import { AuditService } from '@/modules/audit/audit.service';
 import { LedgerService } from '@/modules/ledger/ledger.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
+import { NotificationsService, rupiah } from '@/modules/notifications/notifications.service';
 import { UsersService } from '@/modules/users/users.service';
 import { nextWalletCode } from '@/modules/wallet/wallet-codes';
 import type {
@@ -41,6 +42,7 @@ export class TopupsService {
     private readonly settings: SettingsService,
     private readonly uploads: UploadsService,
     private readonly users: UsersService,
+    private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly mail: MailService,
     @InjectQueue(QueueName.TOPUPS) private readonly queue: Queue<{ topupId: string }>,
@@ -149,6 +151,13 @@ export class TopupsService {
       });
       if (r.count !== 1) throw this.invalidState('Top up ini sudah tidak bisa dikirimi bukti.');
       await this.uploads.markAttached(asset, resource, tx);
+    });
+    await this.notifications.notify(userId, {
+      category: 'WALLET',
+      type: 'wallet.topup_review',
+      title: 'Top up sedang diverifikasi',
+      body: `Bukti transfer ${rupiah(topup.totalAmount)} diterima. Admin sedang mencocokkan.`,
+      data: { topupId: id, code: topup.code },
     });
     return this.getMine(userId, id);
   }
@@ -358,6 +367,16 @@ export class TopupsService {
   ): Promise<void> {
     const user = await this.users.findById(t.userId);
     if (!user) return;
+    await this.notifications.notify(t.userId, {
+      category: 'WALLET',
+      type: template,
+      title: template === 'wallet.topup_approved' ? 'Top up berhasil' : 'Top up ditolak',
+      body:
+        template === 'wallet.topup_approved'
+          ? `Saldo bertambah ${rupiah(t.totalAmount)}.`
+          : `${t.code} ditolak: ${extra.reason ?? ''}`,
+      data: { topupId: t.id, code: t.code },
+    });
     await this.mail.enqueue(
       template,
       { email: user.email, name: user.name },

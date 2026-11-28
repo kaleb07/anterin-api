@@ -105,6 +105,10 @@ pnpm dev              # http://localhost:3000
   Kurir: `POST /api/v1/courier/status` (online + lokasi) lalu `location:update` tiap ≥4 dtk (heartbeat 30 dtk); tawaran
   order datang sebagai event `offer` (20 dtk) → `POST /api/v1/courier/offers/:id/accept|decline`. Redis adapter dipakai
   agar siaran sampai ke semua instance.
+- **Chat, notifikasi, ulasan, laporan:** chat per pesanan di `/api/v1/chats` (push socket `chat:message`, ditutup otomatis
+  saat pesanan berakhir); notifikasi in-app `/api/v1/notifications` (push socket `notification`); ulasan warung publik
+  `/api/v1/shops/:id/reviews`; laporan kendala `POST /orders|parcels/:id/report` → tiket admin `/api/v1/admin/tickets`
+  dengan keputusan refund/selesaikan/batalkan (refund ≤ nilai item/pesanan, tercatat di ledger & audit).
 - **Idempotensi:** `POST /wallet/topups`, `POST /wallet/withdrawals`, `POST /orders` & `POST /parcels` wajib header `Idempotency-Key` (8–100 karakter,
   mis. UUID). Kirim ulang dengan key & isi sama → respons yang sama (header `Idempotent-Replayed: true`); isi berbeda → 409.
 - Semua endpoint wajib login kecuali yang ditandai publik (auth, health). Data milik user lain selalu 404.

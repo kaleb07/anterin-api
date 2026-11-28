@@ -1,9 +1,8 @@
 import { Module } from '@nestjs/common';
-import { AdminTicketsController } from './tickets.controller';
 import { TicketsService } from './tickets.service';
 
+/** Penyimpanan tiket (tanpa ketergantungan domain). Endpoint admin & laporan ada di modul reports. */
 @Module({
-  controllers: [AdminTicketsController],
   providers: [TicketsService],
   exports: [TicketsService],
 })
