@@ -8,7 +8,8 @@ Rencana kerja lengkap ada di [docs/task.md](docs/task.md).
 - Node.js ≥ 22
 - pnpm 10 (`corepack enable`, versi dikunci lewat `packageManager` di `package.json`)
 - Docker Desktop (Redis lokal & Redis untuk test e2e)
-- Project **Neon** dengan branch `production` (default) & `dev` (database dipakai langsung sejak development, tidak ada Postgres lokal)
+- Project **Neon** dengan branch `dev` — satu-satunya database yang dipakai, baik oleh development lokal maupun API
+  yang di-deploy ke Render (tidak ada Postgres lokal). Branch `production` (default Neon) hanya induk dan tidak dipakai.
 
 ## Menyiapkan Neon (sekali)
 
@@ -19,7 +20,9 @@ Rencana kerja lengkap ada di [docs/task.md](docs/task.md).
 3. Ambil connection string branch `dev` (Console → Connect):
    - `DATABASE_URL` = **pooled** (host `-pooler`), role `app_dev`, `sslmode=require`
    - `DIRECT_URL` = **unpooled**, role `migrator`, `sslmode=require`
-4. Untuk CI: secret `NEON_API_KEY`, `NEON_PRODUCTION_DIRECT_URL` dan variable `NEON_PROJECT_ID` di GitHub.
+4. Untuk CI: secret `NEON_API_KEY`, `NEON_DEV_DIRECT_URL` (unpooled, role `migrator`, branch `dev`) dan variable
+   `NEON_PROJECT_ID` di GitHub. Simpan `NEON_DEV_DIRECT_URL` sebagai secret environment `dev` (_Settings →
+   Environments_), karena job `migrate-dev` memakai environment itu.
 
 Connection string hanya disimpan di `.env` lokal & secret CI/deploy. Jika bocor: reset password role di Neon, lalu ganti env.
 
@@ -58,20 +61,21 @@ Backend memakai **Routes API** (jarak & waktu tempuh motor untuk ongkir/ETA) dan
 Daftar lengkap & komentar ada di [.env.example](.env.example); env divalidasi saat boot dan aplikasi menolak start bila
 tidak valid (hanya nama variabel yang dilaporkan, tidak pernah nilainya).
 
-| Variabel                                                        | Dev (lokal)                       | Production (Render)               |
-| --------------------------------------------------------------- | --------------------------------- | --------------------------------- |
-| `NODE_ENV`                                                      | `development`                     | `production`                      |
-| `DATABASE_URL`                                                  | Neon `dev`, pooled                | Neon `production`, pooled         |
-| `DIRECT_URL`                                                    | Neon `dev`, unpooled (`migrator`) | tidak diisi (migrasi hanya di CI) |
-| `REDIS_URL`                                                     | `redis://localhost:6379`          | dari Render Key Value (otomatis)  |
-| `JWT_ACCESS_SECRET` · `JWT_REFRESH_SECRET` · `OTP_HMAC_SECRET`  | `pnpm setup:env`                  | dibuat Render (`generateValue`)   |
-| `ENCRYPTION_KEY`                                                | `pnpm setup:env`                  | buat sendiri, **simpan cadangan** |
-| `GOOGLE_MAPS_SERVER_KEY`                                        | opsional (key dev)                | wajib (key production)            |
-| `CLOUDINARY_*` · `CLOUDINARY_FOLDER_ENV`                        | opsional · `dev`                  | wajib · `prod`                    |
-| `BREVO_API_KEY` · `BREVO_SENDER_EMAIL` · `BREVO_WEBHOOK_SECRET` | opsional (+ `MAIL_DEV_ALLOWLIST`) | wajib                             |
-| `CORS_ORIGINS` · `APP_WEB_URL`                                  | `http://localhost:5173`           | domain FE production              |
-| `TRUST_PROXY`                                                   | `0`                               | `1` (di belakang proxy Render)    |
-| `SWAGGER_ENABLED`                                               | default aktif                     | dilarang                          |
+| Variabel                                                        | Dev (lokal)                       | Render (deploy)                     |
+| --------------------------------------------------------------- | --------------------------------- | ----------------------------------- |
+| `NODE_ENV`                                                      | `development`                     | `production`                        |
+| `DATABASE_URL`                                                  | Neon `dev`, pooled                | Neon `dev`, pooled (sama)           |
+| `DIRECT_URL`                                                    | Neon `dev`, unpooled (`migrator`) | tidak diisi (migrasi hanya di CI)   |
+| `REDIS_URL`                                                     | `redis://localhost:6379`          | dari Render Key Value (otomatis)    |
+| `JWT_ACCESS_SECRET` · `JWT_REFRESH_SECRET`                      | `pnpm setup:env`                  | dibuat Render (`generateValue`)     |
+| `ENCRYPTION_KEY` · `OTP_HMAC_SECRET`                            | `pnpm setup:env`                  | **sama persis dengan `.env` lokal** |
+| `SEED_DEMO_PASSWORD`                                            | `pnpm setup:env` (untuk seed)     | tidak dipakai                       |
+| `GOOGLE_MAPS_SERVER_KEY`                                        | opsional (key dev)                | wajib (key production)              |
+| `CLOUDINARY_*` · `CLOUDINARY_FOLDER_ENV`                        | opsional · `dev`                  | wajib · `prod`                      |
+| `BREVO_API_KEY` · `BREVO_SENDER_EMAIL` · `BREVO_WEBHOOK_SECRET` | opsional (+ `MAIL_DEV_ALLOWLIST`) | wajib                               |
+| `CORS_ORIGINS` · `APP_WEB_URL`                                  | `http://localhost:5173`           | domain FE production                |
+| `TRUST_PROXY`                                                   | `0`                               | `1` (di belakang proxy Render)      |
+| `SWAGGER_ENABLED`                                               | default aktif                     | dilarang                            |
 
 ## Menjalankan secara lokal
 
@@ -100,7 +104,9 @@ pnpm dev              # http://localhost:3000
   - CI: dibuat oleh `pnpm neon:branch create ci-<run-id>`, dikirim via `E2E_DATABASE_URL`/`E2E_DIRECT_URL`, dihapus setelah selesai.
   - Lokal: isi `NEON_API_KEY` + `NEON_PROJECT_ID` di `.env`; test membuat `ci-local-*` lalu menghapusnya.
   - Redis untuk e2e memakai Testcontainers (butuh Docker).
-- Migrasi ke branch `production` hanya dijalankan oleh CI setelah test lolos.
+- Branch `dev` juga dipakai API di Render. Migrasi baru dibuat lokal (`pnpm db:migrate`), dan pada push ke `main` job CI
+  `migrate-dev` menjalankan `prisma migrate deploy` ke `dev` setelah semua test lolos. Hindari migrasi yang merusak
+  (drop/rename kolom) sebelum kode yang memakainya ter-deploy, karena versi yang sedang jalan di Render memakai DB yang sama.
 
 ### Data demo (seed)
 
@@ -108,8 +114,10 @@ pnpm dev              # http://localhost:3000
 Bandung. Seed bersifat idempoten (id tetap + upsert; pesanan & jurnal tidak dibuat dua kali), dan saldo terbentuk dari
 jurnal ledger seimbang (top up disetujui → dana ditahan → settlement). Seed menolak jalan saat `NODE_ENV=production`.
 
-Sandi semua akun demo: **`AntarinDemo123`** (data fiktif, hanya untuk dev). Login: `POST /api/v1/auth/login`
-dengan `{ email, password, role }`.
+Sandi semua akun demo = nilai **`SEED_DEMO_PASSWORD`** di `.env` (dibuat acak oleh `pnpm setup:env`; 12–128 karakter,
+huruf + angka). Sandi ini sengaja tidak ditulis di repo, karena branch `dev` juga dipakai API publik di Render dan akun
+demo termasuk ADMIN. Untuk merotasi: ganti nilainya lalu jalankan `pnpm db:seed` lagi; sesi lama akun demo ikut dicabut.
+Login: `POST /api/v1/auth/login` dengan `{ email, password, role }`.
 
 | Peran    | Nama          | Email                     | Catatan                                          |
 | -------- | ------------- | ------------------------- | ------------------------------------------------ |
@@ -131,23 +139,28 @@ pesanan baru dari aplikasi dimulai setelah ANT-2500.
 
 Konfigurasi ada di [render.yaml](render.yaml) (Blueprint) dan [Dockerfile](Dockerfile) (multi-stage, user non-root,
 tanpa devDependencies). Render menjalankan **web service** `antarin-api` (Docker, region Singapore) dan **Key Value**
-`antarin-redis` (Redis, `noeviction`, hanya jaringan internal). Database tetap Neon.
+`antarin-redis` (Redis, `noeviction`, hanya jaringan internal). Database tetap Neon branch **`dev`**, sama dengan
+development lokal.
 
-1. **Neon production:** set sandi role aplikasi `app_dev` (hak DML saja, dibuat [neon-roles.sql](prisma/sql/neon-roles.sql))
-   di branch `production` — sandi berbeda dari branch `dev` — lalu ambil connection string **pooled** role itu (host
-   `-pooler`, `sslmode=require`). Migrasi production tidak pernah dari Render/lokal — hanya job CI `migrate-production` saat push
-   ke `main` (secret `NEON_PRODUCTION_DIRECT_URL`).
+1. **Neon:** ambil connection string **pooled** branch `dev` role `app_dev` (host `-pooler`, `sslmode=require`), sama
+   dengan `DATABASE_URL` di `.env`. Render tidak pernah menjalankan migrasi; yang menjalankan hanya job CI `migrate-dev`
+   saat push ke `main` (secret `NEON_DEV_DIRECT_URL`).
 2. **Render → New → Blueprint**, hubungkan repo ini; Render membaca `render.yaml`. Isi nilai yang diminta (`sync: false`):
-   `DATABASE_URL` (langkah 1), `CORS_ORIGINS` & `APP_WEB_URL` (domain FE), `ENCRYPTION_KEY`
-   (`node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`, simpan cadangannya di password
-   manager), `GOOGLE_MAPS_SERVER_KEY`, kredensial Cloudinary & Brevo. Secret JWT/OTP/webhook dibuat Render otomatis.
+   - `DATABASE_URL` (langkah 1), `CORS_ORIGINS` & `APP_WEB_URL` (domain FE)
+   - `ENCRYPTION_KEY` dan `OTP_HMAC_SECRET`: **salin dari `.env` lokal**, harus sama persis. Data di `dev` dienkripsi
+     atau di-hash dengan kunci ini (nomor rekening, PIN kiriman, OTP); nilai berbeda membuat data itu tidak terbaca.
+   - `GOOGLE_MAPS_SERVER_KEY`, kredensial Cloudinary & Brevo
+   - Secret JWT dan webhook dibuat Render otomatis (sesi login Render terpisah dari lokal).
 3. **Urutan deploy:** `autoDeployTrigger: checksPass` → Render baru deploy setelah semua check GitHub di commit `main`
-   hijau (lint/unit, build image Docker, e2e, lalu migrasi production). Jadi skema DB selalu sudah termigrasi sebelum
-   versi baru jalan.
+   hijau (lint/unit, build image Docker, e2e, lalu `migrate-dev`). Jadi skema DB selalu sudah termigrasi sebelum versi
+   baru jalan.
 4. **Health check:** Render memanggil `GET /health` (Neon, PostGIS, Redis); instance baru hanya menerima trafik bila 200.
 5. **Setelah deploy pertama:** daftarkan IP keluar Render (_Connect → Outbound_) di pembatasan key Google production,
    lalu cek `https://<domain-api>/health`.
-6. Seed demo **tidak** dijalankan di production. Akun admin production dibuat terpisah (jangan pakai sandi demo).
+6. Data demo hasil seed ada di `dev`, jadi juga terlihat di API Render. Sandinya hanya ada di `.env` lokal
+   (`SEED_DEMO_PASSWORD`); seed hanya dijalankan dari lokal, tidak pernah dari Render.
+7. Karena `NODE_ENV=production`, email dari Render dikirim ke alamat sebenarnya (tanpa `MAIL_DEV_ALLOWLIST`), dan
+   upload baru masuk folder Cloudinary `antarin/prod`.
 
 Uji image secara lokal: `docker build -t antarin-api .` (CI juga mem-build image yang sama di job `docker`).
 

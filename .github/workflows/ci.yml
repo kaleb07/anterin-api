@@ -3,7 +3,10 @@ name: CI
 # Secret & variable repo yang dibutuhkan:
 #   secrets.NEON_API_KEY          – buat/hapus branch ci-* (job e2e)
 #   vars.NEON_PROJECT_ID          – id project Neon
-#   secrets.NEON_PRODUCTION_DIRECT_URL  – koneksi unpooled role `migrator` ke branch `production` (job migrate)
+#   secrets.NEON_DEV_DIRECT_URL   – koneksi unpooled role `migrator` ke branch `dev` (job migrate-dev)
+#
+# Branch Neon `dev` dipakai app lokal DAN API di Render; skemanya dimigrasi job migrate-dev saat push
+# ke main, setelah semua test lolos. Render (autoDeployTrigger: checksPass) baru deploy setelahnya.
 
 on:
   push:
@@ -77,13 +80,13 @@ jobs:
         if: always()
         run: pnpm neon:branch delete "$NEON_BRANCH"
 
-  migrate-production:
-    name: Migrasi ke Neon production
+  migrate-dev:
+    name: Migrasi ke Neon dev
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [check, docker, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: production
+    environment: dev
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -92,7 +95,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: prisma migrate deploy (production)
+      - name: prisma migrate deploy (dev)
         env:
-          DIRECT_URL: ${{ secrets.NEON_PRODUCTION_DIRECT_URL }}
+          DIRECT_URL: ${{ secrets.NEON_DEV_DIRECT_URL }}
         run: pnpm db:deploy

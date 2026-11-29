@@ -6,13 +6,16 @@
  * - Idempoten: id tetap + upsert; pesanan/jurnal hanya dibuat bila belum ada (dijalankan ulang aman).
  * - Saldo HANYA lewat jurnal seimbang (trigger DB menolak ubah saldo langsung): top up disetujui,
  *   dana ditahan saat pesanan, settlement saat selesai — sama seperti alur aplikasi.
- * - Semua data fiktif (email @example.com, nomor +62812000000xx). Sandi demo: lihat README.
- * - Menolak berjalan saat NODE_ENV=production; branch production hanya diubah lewat CI.
+ * - Semua data fiktif (email @example.com, nomor +62812000000xx).
+ * - Sandi semua akun demo = `SEED_DEMO_PASSWORD` dari .env (tidak pernah ditulis di repo, karena branch
+ *   `dev` juga dipakai API di Render). Seed ulang menyamakan sandi akun demo dengan nilai itu
+ *   (sesi lama dicabut bila berubah) — cara mengganti/rotasi sandi demo.
+ * - Menolak berjalan saat NODE_ENV=production.
  *
  * Jalankan: `pnpm db:seed` (memakai DIRECT_URL dari .env = branch Neon `dev`).
  */
 import { existsSync } from 'node:fs';
-import { hash } from '@node-rs/argon2';
+import { hash, verify } from '@node-rs/argon2';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { encryptAesGcm, randomNumericCode } from '../src/common/utils/crypto';
 import {
@@ -28,7 +31,16 @@ type Tx = Prisma.TransactionClient;
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
-export const DEMO_PASSWORD = 'AntarinDemo123';
+/** Sandi demo dari env; aturan sandi aplikasi (huruf + angka) dengan panjang minimal 12. */
+function demoPassword(): string {
+  const value = process.env.SEED_DEMO_PASSWORD ?? '';
+  if (value.length < 12 || value.length > 128 || !/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) {
+    throw new Error(
+      'SEED_DEMO_PASSWORD wajib di .env: 12–128 karakter, kombinasi huruf dan angka (lihat README).',
+    );
+  }
+  return value;
+}
 
 /** Akun sistem dari migrasi wallet_ledger. */
 const SYSTEM = {
@@ -150,21 +162,47 @@ const USERS: SeedUser[] = [
   },
 ];
 
-async function seedUsers(prisma: PrismaClient, now: Date): Promise<void> {
+async function seedUsers(prisma: PrismaClient, now: Date, password: string): Promise<void> {
   // argon2id dengan parameter yang sama dengan PasswordService.
-  const passwordHash = await hash(DEMO_PASSWORD, {
+  const passwordHash = await hash(password, {
     algorithm: 2,
     memoryCost: 19_456,
     timeCost: 2,
     parallelism: 1,
   });
   for (const u of USERS) {
-    // Sandi hanya diisi saat dibuat — seed ulang tidak menimpa sandi yang sudah diganti.
-    await prisma.user.upsert({
+    const existing = await prisma.user.findUnique({
       where: { email: u.email },
-      create: { ...u, status: 'ACTIVE', passwordHash, emailVerifiedAt: now },
-      update: { name: u.name, phone: u.phone, role: u.role, status: 'ACTIVE' },
+      select: { id: true, passwordHash: true },
     });
+    if (!existing) {
+      await prisma.user.create({
+        data: { ...u, status: 'ACTIVE', passwordHash, emailVerifiedAt: now },
+      });
+      continue;
+    }
+    const same = await verify(existing.passwordHash, password).catch(() => false);
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          name: u.name,
+          phone: u.phone,
+          role: u.role,
+          status: 'ACTIVE',
+          // Sandi berubah → token lama tidak berlaku & refresh token dicabut.
+          ...(same ? {} : { passwordHash, passwordChangedAt: now }),
+        },
+      }),
+      ...(same
+        ? []
+        : [
+            prisma.refreshToken.updateMany({
+              where: { userId: existing.id, revokedAt: null },
+              data: { revokedAt: now },
+            }),
+          ]),
+    ]);
   }
 }
 
@@ -1001,6 +1039,7 @@ async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Seed demo tidak boleh dijalankan di production.');
   }
+  const password = demoPassword();
   const url = process.env.DIRECT_URL || process.env.DATABASE_URL;
   if (!url) throw new Error('DIRECT_URL / DATABASE_URL belum diisi (.env).');
 
@@ -1010,7 +1049,7 @@ async function main(): Promise<void> {
   });
   const now = new Date();
   try {
-    await seedUsers(prisma, now);
+    await seedUsers(prisma, now, password);
     await seedPartners(prisma, now);
     await seedShops(prisma);
     await seedAddresses(prisma);

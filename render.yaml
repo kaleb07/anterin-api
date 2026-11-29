@@ -1,7 +1,8 @@
 # Render Blueprint — Antarin API (Fase 11). Langkah lengkap: README → "Deploy ke Render".
 #
-# - Database: Neon branch `production` (connection string POOLED) diisi manual di dashboard.
-# - Migrasi TIDAK dijalankan Render. Job CI `migrate-production` (push ke main) yang menjalankan
+# - Database: Neon branch `dev` (connection string POOLED) diisi manual di dashboard — branch yang sama
+#   dengan development lokal (keputusan proyek: tetap memakai `dev`).
+# - Migrasi TIDAK dijalankan Render. Job CI `migrate-dev` (push ke main) yang menjalankan
 #   `prisma migrate deploy`; `autoDeployTrigger: checksPass` membuat Render baru deploy setelah
 #   semua check GitHub (termasuk migrasi) hijau.
 # - `sync: false` = nilai diminta saat Blueprint pertama dibuat (tidak pernah ditulis di repo).
@@ -29,7 +30,7 @@ services:
       - key: APP_WEB_URL
         sync: false
 
-      # Neon branch `production`, host berakhiran -pooler, sslmode=require.
+      # Neon branch `dev`, host berakhiran -pooler, sslmode=require.
       - key: DATABASE_URL
         sync: false
       - key: DB_CONNECT_TIMEOUT_MS
@@ -40,12 +41,11 @@ services:
           name: antarin-redis
           property: connectionString
 
-      # Secret acak (≥ 32 karakter) dibuat Render saat Blueprint pertama kali dibuat.
+      # Secret acak (≥ 32 karakter) dibuat Render saat Blueprint pertama kali dibuat. Boleh beda dari
+      # lokal: sesi login Render & lokal terpisah.
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
-        generateValue: true
-      - key: OTP_HMAC_SECRET
         generateValue: true
       - key: BREVO_WEBHOOK_SECRET
         generateValue: true
@@ -53,9 +53,12 @@ services:
         value: '900'
       - key: REFRESH_TOKEN_TTL_DAYS
         value: '30'
-      # Base64 dari 32 byte acak. Buat sendiri & SIMPAN cadangannya: bila hilang, nomor rekening
-      # dan PIN kiriman yang terenkripsi tidak bisa dibaca lagi.
+      # WAJIB SAMA dengan .env lokal (branch `dev`): DB yang sama menyimpan data yang dienkripsi/di-hash
+      # dengan kunci ini (nomor rekening, PIN kiriman, token lacak, OTP, token pendaftaran mitra).
+      # Beda nilai = data tersebut tidak terbaca/tidak cocok. Simpan cadangannya di password manager.
       - key: ENCRYPTION_KEY
+        sync: false
+      - key: OTP_HMAC_SECRET
         sync: false
 
       # Server key dibatasi IP keluar Render + Routes API & Geocoding API (README).
