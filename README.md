@@ -73,8 +73,9 @@ tidak valid (hanya nama variabel yang dilaporkan, tidak pernah nilainya).
 | `GOOGLE_MAPS_SERVER_KEY`                                        | opsional (key dev)                | wajib (key production)              |
 | `CLOUDINARY_*` · `CLOUDINARY_FOLDER_ENV`                        | opsional · `dev`                  | wajib · `prod`                      |
 | `BREVO_API_KEY` · `BREVO_SENDER_EMAIL` · `BREVO_WEBHOOK_SECRET` | opsional (+ `MAIL_DEV_ALLOWLIST`) | wajib                               |
-| `CORS_ORIGINS` · `APP_WEB_URL`                                  | `http://localhost:5173`           | domain FE production                |
+| `CORS_ORIGINS` · `APP_WEB_URL`                                  | `http://localhost:3001`           | domain FE production                |
 | `TRUST_PROXY`                                                   | `0`                               | `1` (di belakang proxy Render)      |
+| `REFRESH_COOKIE_SAMESITE`                                       | `lax`                             | `none` (FE localhost → API Render)  |
 | `SWAGGER_ENABLED`                                               | default aktif                     | dilarang                            |
 
 ## Menjalankan secara lokal
@@ -189,8 +190,12 @@ Uji image secara lokal: `docker build -t antarin-api .` (CI juga mem-build image
 - Daftar ber-pagination: `?page=1&limit=20` → `{ items, meta: { page, limit, total, totalPages } }`.
 - Uang selalu integer rupiah.
 - **Auth:** access token (JWT, 15 menit) di body → kirim sebagai `Authorization: Bearer …`. Refresh token **hanya** di cookie
-  `refresh_token` (httpOnly, Secure, SameSite=Lax, path `/api/v1/auth`) → FE memanggil `POST /api/v1/auth/refresh`
+  `refresh_token` (httpOnly, Secure, path `/api/v1/auth`) → FE memanggil `POST /api/v1/auth/refresh`
   dengan `credentials: 'include'`. Refresh token dirotasi; token lama yang dipakai ulang mencabut semua sesi.
+  SameSite diatur `REFRESH_COOKIE_SAMESITE`: `lax` bila FE & API satu situs (lokal ↔ lokal), `none` + `Partitioned` bila
+  FE di situs lain (FE `localhost` memakai API Render — setelan Render saat ini). Refresh/logout menolak (403) request
+  browser dari origin di luar `CORS_ORIGINS`, jadi origin FE wajib terdaftar di sana. Login, refresh & logout dari FE
+  wajib memakai `credentials: 'include'` agar cookie diterima/dikirim lintas situs.
 - **Harga & ongkir:** `POST /api/v1/pricing/quote` menghitung harga spesial, satu promo per pesanan, ongkir, dan total
   (integer rupiah). Ongkir makanan default Rp5.000 untuk 1 km pertama + Rp1.000/km (tabel `settings`). Tanpa
   `GOOGLE_MAPS_SERVER_KEY` (dev/test) jarak rute diestimasi dan ditandai `delivery.estimated: true`.

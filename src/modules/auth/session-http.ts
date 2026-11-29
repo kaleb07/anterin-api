@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+import type { CookieOptions, Request, Response } from 'express';
 import { REFRESH_COOKIE, REFRESH_COOKIE_PATH } from './auth.constants';
 import type { AuthTokensResponse } from './dto/auth.response';
 import type { SessionResult } from './auth.service';
@@ -17,24 +17,37 @@ export function readRefreshCookie(req: Request): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-/** Cookie httpOnly + Secure + SameSite=Lax, hanya dikirim ke /api/v1/auth. */
-export function setRefreshCookie(res: Response, session: SessionResult): void {
-  res.cookie(REFRESH_COOKIE, session.refreshToken, {
+export type RefreshCookieSameSite = 'lax' | 'none';
+
+/**
+ * Atribut cookie refresh: httpOnly + Secure, hanya dikirim ke /api/v1/auth.
+ * - `lax` (default): FE & API satu situs.
+ * - `none`: FE di situs lain (mis. FE localhost → API Render). Ditambah `Partitioned` (CHIPS) agar
+ *   tetap diterima browser yang memblokir cookie pihak ketiga tanpa partisi.
+ */
+export function refreshCookieOptions(sameSite: RefreshCookieSameSite): CookieOptions {
+  return {
     httpOnly: true,
     secure: true,
-    sameSite: 'lax',
+    sameSite,
     path: REFRESH_COOKIE_PATH,
+    ...(sameSite === 'none' ? { partitioned: true } : {}),
+  };
+}
+
+export function setRefreshCookie(
+  res: Response,
+  session: SessionResult,
+  sameSite: RefreshCookieSameSite,
+): void {
+  res.cookie(REFRESH_COOKIE, session.refreshToken, {
+    ...refreshCookieOptions(sameSite),
     expires: session.refreshExpiresAt,
   });
 }
 
-export function clearRefreshCookie(res: Response): void {
-  res.clearCookie(REFRESH_COOKIE, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
-    path: REFRESH_COOKIE_PATH,
-  });
+export function clearRefreshCookie(res: Response, sameSite: RefreshCookieSameSite): void {
+  res.clearCookie(REFRESH_COOKIE, refreshCookieOptions(sameSite));
 }
 
 /** Body respons: access token + profil. Refresh token TIDAK pernah di body. */

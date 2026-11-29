@@ -91,6 +91,7 @@ export const testAuthConfig = {
   refreshSecret: 'r'.repeat(48),
   accessTtlSec: 900,
   refreshTtlDays: 30,
+  refreshCookieSameSite: 'lax' as const,
   otpHmacSecret: 'o'.repeat(48),
   encryptionKey: Buffer.alloc(32, 7),
 };

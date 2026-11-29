@@ -291,6 +291,28 @@ describe('Auth (e2e)', () => {
       .expect(401);
   });
 
+  it('refresh & logout ber-cookie hanya dari origin di CORS_ORIGINS (CSRF, perlu saat SameSite=None)', async () => {
+    const { login } = await registerAndVerify(http, mail, 'origin');
+    const cookie = `refresh_token=${cookieFrom(login)}`;
+
+    // Origin asing → 403 sebelum cookie diproses (token tidak dirotasi / dicabut).
+    for (const path of ['/api/v1/auth/refresh', '/api/v1/auth/logout']) {
+      const r: Response = await http()
+        .post(path)
+        .set('Origin', 'https://situs-jahat.example')
+        .set('Cookie', cookie)
+        .expect(403);
+      expect(r.body.code).toBe('FORBIDDEN');
+    }
+
+    // Origin FE terdaftar → tetap bisa refresh dengan cookie yang sama.
+    await http()
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'http://localhost:5173')
+      .set('Cookie', cookie)
+      .expect(200);
+  });
+
   it('endpoint terlindungi tanpa token → 401 TOKEN_INVALID', async () => {
     const r: Response = await http().get('/api/v1/me').expect(401);
     expect(r.body.code).toBe('TOKEN_INVALID');

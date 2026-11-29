@@ -54,6 +54,10 @@ services:
         value: '900'
       - key: REFRESH_TOKEN_TTL_DAYS
         value: '30'
+      # FE lokal (localhost) memakai API ini → situs berbeda, cookie refresh harus SameSite=None.
+      # Ganti ke lax bila FE & API kelak satu situs (mis. app.antarin.id + api.antarin.id).
+      - key: REFRESH_COOKIE_SAMESITE
+        value: none
       # WAJIB SAMA dengan .env lokal (branch `dev`): DB yang sama menyimpan data yang dienkripsi/di-hash
       # dengan kunci ini (nomor rekening, PIN kiriman, token lacak, OTP, token pendaftaran mitra).
       # Beda nilai = data tersebut tidak terbaca/tidak cocok. Simpan cadangannya di password manager.

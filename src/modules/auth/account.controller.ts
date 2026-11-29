@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, HttpCode, HttpStatus, Post, Res } from '@nestjs/common';
+import { Body, Controller, Delete, HttpCode, HttpStatus, Inject, Post, Res } from '@nestjs/common';
 import {
   ApiAcceptedResponse,
   ApiBearerAuth,
@@ -10,6 +10,7 @@ import {
 import type { Response } from 'express';
 import { CurrentUser } from '@/common/decorators';
 import type { AuthUser } from '@/common/types/auth-user';
+import { authConfig, type AuthConfig } from '@/config/auth.config';
 import { UserResponse } from '@/modules/users/dto/user.response';
 import { AccountService } from './account.service';
 import { ChangePasswordDto, OtpCodeDto, RequestEmailChangeDto } from './dto/auth.dto';
@@ -20,7 +21,10 @@ import { clearRefreshCookie } from './session-http';
 @ApiBearerAuth('access-token')
 @Controller('me')
 export class AccountController {
-  constructor(private readonly account: AccountService) {}
+  constructor(
+    private readonly account: AccountService,
+    @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+  ) {}
 
   @Post('email-change')
   @HttpCode(HttpStatus.ACCEPTED)
@@ -64,6 +68,6 @@ export class AccountController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
     await this.account.deleteAccount(user);
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, this.cfg.refreshCookieSameSite);
   }
 }

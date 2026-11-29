@@ -92,6 +92,12 @@ export const envSchema = z
       .positive()
       .default(15 * 60),
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+    /**
+     * SameSite cookie refresh token. `lax` (default) bila FE & API satu situs (mis. app.x.id + api.x.id);
+     * `none` bila FE di situs lain (mis. FE localhost memakai API Render) — cookie jadi Partitioned dan
+     * endpoint ber-cookie hanya menerima Origin dari CORS_ORIGINS.
+     */
+    REFRESH_COOKIE_SAMESITE: z.enum(['lax', 'none']).default('lax'),
     OTP_HMAC_SECRET: secret('OTP_HMAC_SECRET'),
     ENCRYPTION_KEY: aesKey,
 

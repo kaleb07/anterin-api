@@ -1,4 +1,14 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiAcceptedResponse,
   ApiBearerAuth,
@@ -11,7 +21,9 @@ import {
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { CurrentUser, Public } from '@/common/decorators';
+import { TrustedOriginGuard } from '@/common/guards/trusted-origin.guard';
 import type { AuthUser } from '@/common/types/auth-user';
+import { authConfig, type AuthConfig } from '@/config/auth.config';
 import { AuthService } from './auth.service';
 import {
   ForgotPasswordDto,
@@ -34,7 +46,10 @@ import {
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+  ) {}
 
   @Public()
   @Post('register')
@@ -55,7 +70,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthTokensResponse> {
     const session = await this.auth.verifyEmail(dto, sessionMeta(req));
-    setRefreshCookie(res, session);
+    setRefreshCookie(res, session, this.cfg.refreshCookieSameSite);
     return toTokensResponse(session);
   }
 
@@ -87,11 +102,12 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthTokensResponse> {
     const session = await this.auth.login(dto, sessionMeta(req));
-    setRefreshCookie(res, session);
+    setRefreshCookie(res, session, this.cfg.refreshCookieSameSite);
     return toTokensResponse(session);
   }
 
   @Public()
+  @UseGuards(TrustedOriginGuard)
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   @ApiCookieAuth('refresh-token')
@@ -106,15 +122,16 @@ export class AuthController {
   ): Promise<AuthTokensResponse> {
     try {
       const session = await this.auth.refresh(readRefreshCookie(req), sessionMeta(req));
-      setRefreshCookie(res, session);
+      setRefreshCookie(res, session, this.cfg.refreshCookieSameSite);
       return toTokensResponse(session);
     } catch (err) {
-      clearRefreshCookie(res);
+      clearRefreshCookie(res, this.cfg.refreshCookieSameSite);
       throw err;
     }
   }
 
   @Public()
+  @UseGuards(TrustedOriginGuard)
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiCookieAuth('refresh-token')
@@ -122,7 +139,7 @@ export class AuthController {
   @ApiNoContentResponse()
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
     await this.auth.logout(readRefreshCookie(req));
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, this.cfg.refreshCookieSameSite);
   }
 
   @Post('logout-all')
