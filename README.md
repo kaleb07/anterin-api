@@ -101,7 +101,9 @@ pnpm dev              # http://localhost:3000
   host lokal, koneksi tanpa `sslmode=require`, `DATABASE_URL` yang tidak pooled, dan `DIRECT_URL` yang pooled.
 - `pnpm test:e2e` **tidak pernah** memakai branch `dev` (ada pengaman yang membandingkan host endpoint).
   E2E selalu di branch Neon sementara `ci-*` yang dibuat dari `dev`:
-  - CI: dibuat oleh `pnpm neon:branch create ci-<run-id>`, dikirim via `E2E_DATABASE_URL`/`E2E_DIRECT_URL`, dihapus setelah selesai.
+  - CI: dipecah 4 shard paralel (`pnpm test:e2e --shard=N/4`); tiap shard membuat branch `ci-<run-id>-<attempt>-s<N>`
+    lewat `pnpm neon:branch create`, dikirim via `E2E_DATABASE_URL`/`E2E_DIRECT_URL`, dihapus setelah selesai. Shard
+    dibutuhkan karena runner GitHub (AS) ↔ Neon (Singapore) membuat suite berurutan ±1 jam.
   - Lokal: isi `NEON_API_KEY` + `NEON_PROJECT_ID` di `.env`; test membuat `ci-local-*` lalu menghapusnya.
   - Redis untuk e2e memakai Testcontainers (butuh Docker).
 - Branch `dev` juga dipakai API di Render. Migrasi baru dibuat lokal (`pnpm db:migrate`), dan pada push ke branch GitHub `dev` job CI

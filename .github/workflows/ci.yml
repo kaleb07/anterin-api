@@ -50,14 +50,20 @@ jobs:
       - run: docker build -t antarin-api:ci .
 
   e2e:
-    name: E2E (branch Neon ci-*)
+    # Runner GitHub (AS) ↔ Neon (Singapore) membuat suite lengkap ±55–60 menit bila dijalankan
+    # berurutan. Dipecah 4 shard paralel (`jest --shard`), tiap shard punya branch Neon ci-* &
+    # Redis Testcontainers sendiri. Job `migrate-dev` menunggu SEMUA shard lolos.
+    name: E2E shard ${{ matrix.shard }}/4 (branch Neon ci-*)
     runs-on: ubuntu-latest
-    # Suite lengkap ~17–27 menit (Neon + Testcontainers); beri ruang agar tidak terpotong.
-    timeout-minutes: 45
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
       NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
-      NEON_BRANCH: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      NEON_BRANCH: ci-${{ github.run_id }}-${{ github.run_attempt }}-s${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -75,7 +81,7 @@ jobs:
         env:
           E2E_DATABASE_URL: ${{ steps.neon.outputs.database_url }}
           E2E_DIRECT_URL: ${{ steps.neon.outputs.direct_url }}
-        run: pnpm test:e2e --ci
+        run: pnpm test:e2e --ci --shard=${{ matrix.shard }}/4
 
       - name: Hapus branch Neon sementara
         if: always()
