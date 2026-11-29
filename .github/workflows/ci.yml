@@ -36,10 +36,20 @@ jobs:
       - run: pnpm test --ci
       - run: pnpm build
 
+  docker:
+    name: Build image Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # Image yang sama dengan yang di-build Render (render.yaml); gagal build = jangan deploy.
+      - run: docker build -t antarin-api:ci .
+
   e2e:
     name: E2E (branch Neon ci-*)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Suite lengkap ~17–27 menit (Neon + Testcontainers); beri ruang agar tidak terpotong.
+    timeout-minutes: 45
     env:
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
       NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
@@ -70,7 +80,7 @@ jobs:
   migrate-production:
     name: Migrasi ke Neon production
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, e2e]
+    needs: [check, docker, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production

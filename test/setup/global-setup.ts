@@ -108,6 +108,13 @@ async function seedTestArea(databaseUrl: string): Promise<void> {
        ON CONFLICT (name) DO UPDATE SET polygon = EXCLUDED.polygon, active = true, updated_at = now()`,
       [minLng, minLat, maxLng, maxLat],
     );
+    // Branch ci-* diturunkan dari `dev`, termasuk datanya (mis. `pnpm db:seed`). Promo platform
+    // berlaku untuk SEMUA warung, jadi promo platform warisan dev dimatikan agar test hanya melihat
+    // promo yang dibuatnya sendiri.
+    await client.query(
+      `UPDATE promos SET status = 'INACTIVE', updated_at = now()
+       WHERE shop_id IS NULL AND status = 'ACTIVE'`,
+    );
   } finally {
     await client.end();
   }

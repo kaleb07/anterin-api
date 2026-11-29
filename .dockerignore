@@ -1,0 +1,17 @@
+# Konteks build Docker sekecil mungkin & tanpa secret.
+.git
+.github
+node_modules
+dist
+coverage
+docs
+test
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+src/infrastructure/prisma/generated
+**/__tests__
+**/*.spec.ts
+docker-compose.yml

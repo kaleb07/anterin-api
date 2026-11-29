@@ -3,10 +3,12 @@
 // Uang selalu integer rupiah. Kolom spasial: Unsupported("geography(...)") + raw SQL.
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/infrastructure/prisma/generated"
-  moduleFormat = "cjs"
-  runtime      = "nodejs"
+  provider            = "prisma-client"
+  output              = "../src/infrastructure/prisma/generated"
+  moduleFormat        = "cjs"
+  // Eksplisit: tanpa ini Prisma menebak dari tsconfig (di Docker build bisa jadi ".ts").
+  importFileExtension = "js"
+  runtime             = "nodejs"
 }
 
 datasource db {

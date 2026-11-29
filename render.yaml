@@ -1,0 +1,89 @@
+# Render Blueprint — Antarin API (Fase 11). Langkah lengkap: README → "Deploy ke Render".
+#
+# - Database: Neon branch `production` (connection string POOLED) diisi manual di dashboard.
+# - Migrasi TIDAK dijalankan Render. Job CI `migrate-production` (push ke main) yang menjalankan
+#   `prisma migrate deploy`; `autoDeployTrigger: checksPass` membuat Render baru deploy setelah
+#   semua check GitHub (termasuk migrasi) hijau.
+# - `sync: false` = nilai diminta saat Blueprint pertama dibuat (tidak pernah ditulis di repo).
+services:
+  - type: web
+    name: antarin-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: singapore
+    plan: starter
+    branch: main
+    autoDeployTrigger: checksPass
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      # Di belakang 1 proxy Render → IP klien asli untuk rate limit & audit.
+      - key: TRUST_PROXY
+        value: '1'
+      - key: CORS_ORIGINS
+        sync: false
+      - key: APP_WEB_URL
+        sync: false
+
+      # Neon branch `production`, host berakhiran -pooler, sslmode=require.
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_CONNECT_TIMEOUT_MS
+        value: '10000'
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: antarin-redis
+          property: connectionString
+
+      # Secret acak (≥ 32 karakter) dibuat Render saat Blueprint pertama kali dibuat.
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: OTP_HMAC_SECRET
+        generateValue: true
+      - key: BREVO_WEBHOOK_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_TTL_SEC
+        value: '900'
+      - key: REFRESH_TOKEN_TTL_DAYS
+        value: '30'
+      # Base64 dari 32 byte acak. Buat sendiri & SIMPAN cadangannya: bila hilang, nomor rekening
+      # dan PIN kiriman yang terenkripsi tidak bisa dibaca lagi.
+      - key: ENCRYPTION_KEY
+        sync: false
+
+      # Server key dibatasi IP keluar Render + Routes API & Geocoding API (README).
+      - key: GOOGLE_MAPS_SERVER_KEY
+        sync: false
+
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: CLOUDINARY_FOLDER_ENV
+        value: prod
+
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_SENDER_NAME
+        value: Antarin
+
+  # Redis untuk antrean BullMQ, cache, rate limit & adapter Socket.IO. `noeviction` wajib untuk
+  # BullMQ; plan berbayar agar data antrean (mis. batal otomatis tertunda) persisten.
+  - type: keyvalue
+    name: antarin-redis
+    region: singapore
+    plan: starter
+    maxmemoryPolicy: noeviction
+    # Hanya jaringan internal Render (tidak bisa diakses dari internet).
+    ipAllowList: []

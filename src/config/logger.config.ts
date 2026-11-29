@@ -73,7 +73,8 @@ type ReqWithId = IncomingMessage & { id?: string | number; originalUrl?: string 
 export function buildPinoHttpOptions(
   cfg: Pick<AppConfig, 'logLevel' | 'nodeEnv'>,
 ): PinoHttpOptions {
-  const pretty = cfg.nodeEnv === 'development';
+  // pino-pretty hanya devDependency: di image produksi (atau dev tanpa paket itu) jatuh ke JSON.
+  const pretty = cfg.nodeEnv === 'development' && hasPinoPretty();
   return {
     level: cfg.logLevel,
     genReqId: (req: IncomingMessage, res: ServerResponse) => resolveRequestId(req, res),
@@ -104,6 +105,15 @@ export function buildPinoHttpOptions(
         }
       : {}),
   };
+}
+
+function hasPinoPretty(): boolean {
+  try {
+    require.resolve('pino-pretty');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function buildLoggerParams(cfg: AppConfig): Params {

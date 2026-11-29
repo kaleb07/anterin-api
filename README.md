@@ -33,6 +33,46 @@ Connection string hanya disimpan di `.env` lokal & secret CI/deploy. Jika bocor:
   otomatis oleh `pnpm setup:env`.
 - Selama kredensial dikosongkan di dev, integrasi tersebut nonaktif (app tetap jalan). Di production semuanya wajib.
 
+## Google Maps Platform: API key & batas biaya (sekali)
+
+Backend memakai **Routes API** (jarak & waktu tempuh motor untuk ongkir/ETA) dan **Geocoding API**. Tanpa
+`GOOGLE_MAPS_SERVER_KEY` (dev/test) jarak diestimasi dan ditandai `estimated: true`; di production key wajib.
+
+1. **Buat key** — [Google Cloud Console](https://console.cloud.google.com/) → pilih/buat project → aktifkan billing →
+   _APIs & Services → Library_: aktifkan **Routes API** dan **Geocoding API** → _APIs & Services → Credentials →
+   Create credentials → API key_. Buat **key terpisah** untuk dev dan production.
+2. **Batasi key** (_Credentials → key → Edit_):
+   - _Application restrictions_ → **IP addresses**: production = IP keluar Render (dashboard service → _Connect →
+     Outbound_), dev = IP publik developer. Jangan pakai key server di FE.
+   - _API restrictions_ → **Restrict key** → hanya **Routes API** dan **Geocoding API**.
+   - Key untuk peta di FE (Maps JavaScript/Places) adalah key **lain**, dibatasi _HTTP referrers_ ke domain FE.
+3. **Kuota harian** (rem keras) — _APIs & Services → Routes API → Quotas & system limits_: turunkan
+   _requests per day_ (mis. 2.000 untuk awal) dan lakukan hal yang sama untuk Geocoding API. Bila kuota habis, API
+   menolak request (ongkir tidak bisa dihitung) alih-alih menagih tanpa batas.
+4. **Budget alert** (peringatan, tidak menghentikan pemakaian) — _Billing → Budgets & alerts → Create budget_:
+   lingkup project Antarin, nominal bulanan (mis. Rp500.000), notifikasi email di 50% / 90% / 100%.
+5. Simpan key hanya di `.env` (dev) dan env Render (production). Bila bocor: _Regenerate key_ lalu ganti env.
+
+## Variabel env
+
+Daftar lengkap & komentar ada di [.env.example](.env.example); env divalidasi saat boot dan aplikasi menolak start bila
+tidak valid (hanya nama variabel yang dilaporkan, tidak pernah nilainya).
+
+| Variabel                                                        | Dev (lokal)                       | Production (Render)               |
+| --------------------------------------------------------------- | --------------------------------- | --------------------------------- |
+| `NODE_ENV`                                                      | `development`                     | `production`                      |
+| `DATABASE_URL`                                                  | Neon `dev`, pooled                | Neon `production`, pooled         |
+| `DIRECT_URL`                                                    | Neon `dev`, unpooled (`migrator`) | tidak diisi (migrasi hanya di CI) |
+| `REDIS_URL`                                                     | `redis://localhost:6379`          | dari Render Key Value (otomatis)  |
+| `JWT_ACCESS_SECRET` · `JWT_REFRESH_SECRET` · `OTP_HMAC_SECRET`  | `pnpm setup:env`                  | dibuat Render (`generateValue`)   |
+| `ENCRYPTION_KEY`                                                | `pnpm setup:env`                  | buat sendiri, **simpan cadangan** |
+| `GOOGLE_MAPS_SERVER_KEY`                                        | opsional (key dev)                | wajib (key production)            |
+| `CLOUDINARY_*` · `CLOUDINARY_FOLDER_ENV`                        | opsional · `dev`                  | wajib · `prod`                    |
+| `BREVO_API_KEY` · `BREVO_SENDER_EMAIL` · `BREVO_WEBHOOK_SECRET` | opsional (+ `MAIL_DEV_ALLOWLIST`) | wajib                             |
+| `CORS_ORIGINS` · `APP_WEB_URL`                                  | `http://localhost:5173`           | domain FE production              |
+| `TRUST_PROXY`                                                   | `0`                               | `1` (di belakang proxy Render)    |
+| `SWAGGER_ENABLED`                                               | default aktif                     | dilarang                          |
+
 ## Menjalankan secara lokal
 
 ```bash
@@ -41,6 +81,7 @@ pnpm setup:env        # buat .env dari .env.example + secret acak (tidak menimpa
                       # lalu isi DATABASE_URL & DIRECT_URL (Neon branch dev) di .env
 docker compose up -d  # redis
 pnpm db:deploy        # terapkan migrasi ke branch dev (pakai DIRECT_URL)
+pnpm db:seed          # data demo sesuai desain (opsional, aman dijalankan ulang)
 pnpm dev              # http://localhost:3000
 ```
 
@@ -60,6 +101,55 @@ pnpm dev              # http://localhost:3000
   - Lokal: isi `NEON_API_KEY` + `NEON_PROJECT_ID` di `.env`; test membuat `ci-local-*` lalu menghapusnya.
   - Redis untuk e2e memakai Testcontainers (butuh Docker).
 - Migrasi ke branch `production` hanya dijalankan oleh CI setelah test lolos.
+
+### Data demo (seed)
+
+`pnpm db:seed` ([prisma/seed.ts](prisma/seed.ts)) mengisi branch `dev` dengan data sesuai desain, semuanya di area
+Bandung. Seed bersifat idempoten (id tetap + upsert; pesanan & jurnal tidak dibuat dua kali), dan saldo terbentuk dari
+jurnal ledger seimbang (top up disetujui → dana ditahan → settlement). Seed menolak jalan saat `NODE_ENV=production`.
+
+Sandi semua akun demo: **`AntarinDemo123`** (data fiktif, hanya untuk dev). Login: `POST /api/v1/auth/login`
+dengan `{ email, password, role }`.
+
+| Peran    | Nama          | Email                     | Catatan                                          |
+| -------- | ------------- | ------------------------- | ------------------------------------------------ |
+| CUSTOMER | Sinta Rahma   | `sinta@example.com`       | 3 alamat (Kos Melati, Kampus ITB, Rumah Ibu)     |
+| MERCHANT | Bakmi Jaya    | `bakmijaya@example.com`   | Promo "Diskon 10%" (maks Rp10.000, min Rp40.000) |
+| MERCHANT | Kopi Senja    | `kopisenja@example.com`   | Rating 5 dari ANT-2375                           |
+| MERCHANT | Warung Bu Sri | `warungbusri@example.com` | Area Sukajadi                                    |
+| COURIER  | Andi P.       | `andi.kurir@example.com`  | Honda Beat · D 4821 XY · wilayah Coblong         |
+| COURIER  | Budi S.       | `budi.kurir@example.com`  | D 3321 AB · wilayah Sukajadi                     |
+| ADMIN    | Rina Admin    | `rina.admin@example.com`  | Promo platform "Potongan ongkir Rp3.000"         |
+
+Transaksi: **ANT-2375** (Kopi Senja, selesai kemarin), **ANT-2381** (Bakmi Jaya, sedang diantar Andi), **ANT-2392**
+(Bakmi Jaya, menunggu warung) dan kiriman **ANT-2402** (ke Jl. Melati No. 12, dalam perjalanan bersama Andi). Saldo Sinta
+setelah seed: Rp125.000 tersedia. Sesuai aturan bisnis, ANT-2392 **batal otomatis 5 menit** setelah seed bila warung
+tidak menerima (layar "Pesanan dibatalkan otomatis"); dana Rp49.000 kembali sehingga saldo menjadi Rp174.000. Kode
+pesanan baru dari aplikasi dimulai setelah ANT-2500.
+
+## Deploy ke Render
+
+Konfigurasi ada di [render.yaml](render.yaml) (Blueprint) dan [Dockerfile](Dockerfile) (multi-stage, user non-root,
+tanpa devDependencies). Render menjalankan **web service** `antarin-api` (Docker, region Singapore) dan **Key Value**
+`antarin-redis` (Redis, `noeviction`, hanya jaringan internal). Database tetap Neon.
+
+1. **Neon production:** set sandi role aplikasi `app_dev` (hak DML saja, dibuat [neon-roles.sql](prisma/sql/neon-roles.sql))
+   di branch `production` — sandi berbeda dari branch `dev` — lalu ambil connection string **pooled** role itu (host
+   `-pooler`, `sslmode=require`). Migrasi production tidak pernah dari Render/lokal — hanya job CI `migrate-production` saat push
+   ke `main` (secret `NEON_PRODUCTION_DIRECT_URL`).
+2. **Render → New → Blueprint**, hubungkan repo ini; Render membaca `render.yaml`. Isi nilai yang diminta (`sync: false`):
+   `DATABASE_URL` (langkah 1), `CORS_ORIGINS` & `APP_WEB_URL` (domain FE), `ENCRYPTION_KEY`
+   (`node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`, simpan cadangannya di password
+   manager), `GOOGLE_MAPS_SERVER_KEY`, kredensial Cloudinary & Brevo. Secret JWT/OTP/webhook dibuat Render otomatis.
+3. **Urutan deploy:** `autoDeployTrigger: checksPass` → Render baru deploy setelah semua check GitHub di commit `main`
+   hijau (lint/unit, build image Docker, e2e, lalu migrasi production). Jadi skema DB selalu sudah termigrasi sebelum
+   versi baru jalan.
+4. **Health check:** Render memanggil `GET /health` (Neon, PostGIS, Redis); instance baru hanya menerima trafik bila 200.
+5. **Setelah deploy pertama:** daftarkan IP keluar Render (_Connect → Outbound_) di pembatasan key Google production,
+   lalu cek `https://<domain-api>/health`.
+6. Seed demo **tidak** dijalankan di production. Akun admin production dibuat terpisah (jangan pakai sandi demo).
+
+Uji image secara lokal: `docker build -t antarin-api .` (CI juga mem-build image yang sama di job `docker`).
 
 ## Skrip
 
