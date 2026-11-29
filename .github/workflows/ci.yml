@@ -5,12 +5,13 @@ name: CI
 #   vars.NEON_PROJECT_ID          – id project Neon
 #   secrets.NEON_DEV_DIRECT_URL   – koneksi unpooled role `migrator` ke branch `dev` (job migrate-dev)
 #
-# Branch Neon `dev` dipakai app lokal DAN API di Render; skemanya dimigrasi job migrate-dev saat push
-# ke main, setelah semua test lolos. Render (autoDeployTrigger: checksPass) baru deploy setelahnya.
+# Untuk saat ini semua platform memakai branch `dev` saja: GitHub (branch `dev`), Neon (branch `dev`, dipakai
+# app lokal DAN API di Render) dan Render (deploy dari branch `dev`). Push ke `dev` → check, docker, e2e →
+# migrate-dev; Render (autoDeployTrigger: checksPass) baru deploy setelah semuanya hijau.
 
 on:
   push:
-    branches: [main]
+    branches: [dev]
   pull_request:
 
 concurrency:
@@ -82,7 +83,7 @@ jobs:
 
   migrate-dev:
     name: Migrasi ke Neon dev
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     needs: [check, docker, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 10

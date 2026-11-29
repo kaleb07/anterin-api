@@ -104,7 +104,7 @@ pnpm dev              # http://localhost:3000
   - CI: dibuat oleh `pnpm neon:branch create ci-<run-id>`, dikirim via `E2E_DATABASE_URL`/`E2E_DIRECT_URL`, dihapus setelah selesai.
   - Lokal: isi `NEON_API_KEY` + `NEON_PROJECT_ID` di `.env`; test membuat `ci-local-*` lalu menghapusnya.
   - Redis untuk e2e memakai Testcontainers (butuh Docker).
-- Branch `dev` juga dipakai API di Render. Migrasi baru dibuat lokal (`pnpm db:migrate`), dan pada push ke `main` job CI
+- Branch `dev` juga dipakai API di Render. Migrasi baru dibuat lokal (`pnpm db:migrate`), dan pada push ke branch GitHub `dev` job CI
   `migrate-dev` menjalankan `prisma migrate deploy` ke `dev` setelah semua test lolos. Hindari migrasi yang merusak
   (drop/rename kolom) sebelum kode yang memakainya ter-deploy, karena versi yang sedang jalan di Render memakai DB yang sama.
 
@@ -140,18 +140,19 @@ pesanan baru dari aplikasi dimulai setelah ANT-2500.
 Konfigurasi ada di [render.yaml](render.yaml) (Blueprint) dan [Dockerfile](Dockerfile) (multi-stage, user non-root,
 tanpa devDependencies). Render menjalankan **web service** `antarin-api` (Docker, region Singapore) dan **Key Value**
 `antarin-redis` (Redis, `noeviction`, hanya jaringan internal). Database tetap Neon branch **`dev`**, sama dengan
-development lokal.
+development lokal. Untuk saat ini GitHub, Neon & Render semuanya hanya memakai branch `dev` (Render deploy dari branch
+GitHub `dev`).
 
 1. **Neon:** ambil connection string **pooled** branch `dev` role `app_dev` (host `-pooler`, `sslmode=require`), sama
    dengan `DATABASE_URL` di `.env`. Render tidak pernah menjalankan migrasi; yang menjalankan hanya job CI `migrate-dev`
-   saat push ke `main` (secret `NEON_DEV_DIRECT_URL`).
+   saat push ke branch GitHub `dev` (secret `NEON_DEV_DIRECT_URL`).
 2. **Render → New → Blueprint**, hubungkan repo ini; Render membaca `render.yaml`. Isi nilai yang diminta (`sync: false`):
    - `DATABASE_URL` (langkah 1), `CORS_ORIGINS` & `APP_WEB_URL` (domain FE)
    - `ENCRYPTION_KEY` dan `OTP_HMAC_SECRET`: **salin dari `.env` lokal**, harus sama persis. Data di `dev` dienkripsi
      atau di-hash dengan kunci ini (nomor rekening, PIN kiriman, OTP); nilai berbeda membuat data itu tidak terbaca.
    - `GOOGLE_MAPS_SERVER_KEY`, kredensial Cloudinary & Brevo
    - Secret JWT dan webhook dibuat Render otomatis (sesi login Render terpisah dari lokal).
-3. **Urutan deploy:** `autoDeployTrigger: checksPass` → Render baru deploy setelah semua check GitHub di commit `main`
+3. **Urutan deploy:** `autoDeployTrigger: checksPass` → Render baru deploy setelah semua check GitHub di commit branch `dev`
    hijau (lint/unit, build image Docker, e2e, lalu `migrate-dev`). Jadi skema DB selalu sudah termigrasi sebelum versi
    baru jalan.
 4. **Health check:** Render memanggil `GET /health` (Neon, PostGIS, Redis); instance baru hanya menerima trafik bila 200.

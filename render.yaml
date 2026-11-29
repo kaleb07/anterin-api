@@ -2,7 +2,7 @@
 #
 # - Database: Neon branch `dev` (connection string POOLED) diisi manual di dashboard — branch yang sama
 #   dengan development lokal (keputusan proyek: tetap memakai `dev`).
-# - Migrasi TIDAK dijalankan Render. Job CI `migrate-dev` (push ke main) yang menjalankan
+# - Migrasi TIDAK dijalankan Render. Job CI `migrate-dev` (push ke dev) yang menjalankan
 #   `prisma migrate deploy`; `autoDeployTrigger: checksPass` membuat Render baru deploy setelah
 #   semua check GitHub (termasuk migrasi) hijau.
 # - `sync: false` = nilai diminta saat Blueprint pertama dibuat (tidak pernah ditulis di repo).
@@ -14,7 +14,8 @@ services:
     dockerContext: .
     region: singapore
     plan: starter
-    branch: main
+    # Untuk saat ini GitHub, Neon & Render hanya memakai branch `dev`.
+    branch: dev
     autoDeployTrigger: checksPass
     healthCheckPath: /health
     envVars:
