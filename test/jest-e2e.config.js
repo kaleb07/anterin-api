@@ -13,6 +13,8 @@ module.exports = {
   globalSetup: '<rootDir>/test/setup/global-setup.ts',
   globalTeardown: '<rootDir>/test/setup/global-teardown.ts',
   setupFiles: ['<rootDir>/test/setup/env.ts'],
-  testTimeout: 60_000,
+  // Alur panjang (mis. pendaftaran kurir ±25 request) di CI: runner GitHub (AS) ↔ Neon (Singapore)
+  // menambah latensi tiap query; 60 dtk cukup di lokal tapi terlampaui di CI.
+  testTimeout: 180_000,
   maxWorkers: 1,
 };
