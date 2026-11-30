@@ -20,7 +20,7 @@ export class CreateTopupDto {
   amount!: number;
 }
 
-/** Layar 11d – kirim bukti transfer. */
+/** Layar 11d – kirim bukti transfer; juga 11i "Unggah ulang bukti" setelah ditolak. */
 export class SubmitTopupProofDto {
   @ApiProperty({ description: 'publicId hasil unggah purpose TOPUP_PROOF' })
   @IsString()
@@ -64,16 +64,63 @@ export class TopupResponse {
   @ApiProperty({ nullable: true, type: String }) senderName!: string | null;
   @ApiProperty({ nullable: true, type: String }) senderBank!: string | null;
   @ApiProperty({ nullable: true, type: Date }) proofSubmittedAt!: Date | null;
-  @ApiProperty({ nullable: true, type: String, description: 'Alasan ditolak (11i)' })
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Alasan ditolak (11i). Dikosongkan lagi saat bukti diunggah ulang.',
+  })
   rejectReason!: string | null;
-  @ApiProperty({ nullable: true, type: Date }) reviewedAt!: Date | null;
+  @ApiProperty({
+    nullable: true,
+    type: Date,
+    description: 'Waktu disetujui/ditolak. Dikosongkan lagi saat bukti diunggah ulang.',
+  })
+  reviewedAt!: Date | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    example: 'Rina Admin',
+    description: 'Peninjau keputusan terakhir: nama depan admin + "Admin" (11i)',
+  })
+  reviewerName!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'URL bukti terbaru (privat, berlaku 10 menit) — hanya untuk pemilik',
+  })
+  proofUrl!: string | null;
+  @ApiProperty({ example: 0, description: 'Berapa kali top up ini ditolak (maks. 3)' })
+  rejectionCount!: number;
+  @ApiProperty({
+    nullable: true,
+    type: Date,
+    description:
+      'Status REJECTED & masih boleh "Unggah ulang bukti": batas waktunya (24 jam sejak ditolak). ' +
+      'null = tidak bisa unggah ulang (buat top up baru / hubungi admin).',
+  })
+  reuploadDeadline!: Date | null;
   @ApiProperty() createdAt!: Date;
+}
+
+/** Riwayat penolakan (admin A03): bukti & pengirim saat ditolak. */
+export class TopupRejectionResponse {
+  @ApiProperty() reason!: string;
+  @ApiProperty() reviewedAt!: Date;
+  @ApiProperty({ example: 'Rina Admin' }) reviewerName!: string;
+  @ApiProperty({ nullable: true, type: String }) senderName!: string | null;
+  @ApiProperty({ nullable: true, type: String }) senderBank!: string | null;
+  @ApiProperty({ nullable: true, type: Date }) proofSubmittedAt!: Date | null;
+  @ApiProperty({ nullable: true, type: String, description: 'URL bukti lama (privat, 10 menit)' })
+  proofUrl!: string | null;
 }
 
 export class AdminTopupResponse extends TopupResponse {
   @ApiProperty() user!: { id: string; name: string; email: string };
-  @ApiProperty({ nullable: true, type: String, description: 'URL bukti (privat, 10 menit)' })
-  proofUrl!: string | null;
+  @ApiProperty({
+    type: [TopupRejectionResponse],
+    description: 'Penolakan sebelumnya, terlama dulu (termasuk yang sedang berlaku)',
+  })
+  rejections!: TopupRejectionResponse[];
   @ApiProperty({ description: '"Saldo sekarang"' }) currentBalance!: number;
   @ApiProperty({ description: '"Saldo setelah disetujui"' }) balanceAfterApproval!: number;
   @ApiProperty({ description: 'Berkas bukti yang sama pernah dipakai top up lain' })

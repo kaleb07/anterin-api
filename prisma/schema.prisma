@@ -280,14 +280,16 @@ model UploadedAsset {
   createdAt    DateTime      @default(now()) @map("created_at")
   attachedAt   DateTime?     @map("attached_at")
 
-  owner           User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  applicationItem ApplicationItem?
-  shopBanner      Shop?            @relation("ShopBanner")
-  menuItem        MenuItem?        @relation("MenuPhoto")
-  topupProof      TopupRequest?    @relation("TopupProof")
-  withdrawalProof Withdrawal?      @relation("WithdrawalProof")
-  pickupProof     Parcel?          @relation("PickupProof")
-  ticketPhoto     TicketPhoto?     @relation("TicketPhoto")
+  owner               User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  applicationItem     ApplicationItem?
+  shopBanner          Shop?            @relation("ShopBanner")
+  menuItem            MenuItem?        @relation("MenuPhoto")
+  topupProof          TopupRequest?    @relation("TopupProof")
+  /// Bukti top up yang ditolak (riwayat unggah ulang 11i) — aset tetap disimpan untuk admin.
+  topupRejectionProof TopupRejection?  @relation("TopupRejectionProof")
+  withdrawalProof     Withdrawal?      @relation("WithdrawalProof")
+  pickupProof         Parcel?          @relation("PickupProof")
+  ticketPhoto         TicketPhoto?     @relation("TicketPhoto")
 
   @@index([status, createdAt])
   @@map("uploaded_assets")
@@ -805,16 +807,42 @@ model TopupRequest {
   reviewedById     String?     @map("reviewed_by_id")
   reviewedAt       DateTime?   @map("reviewed_at")
   rejectReason     String?     @map("reject_reason")
+  /// Berapa kali top up ini ditolak admin (unggah ulang bukti dibatasi, lihat TOPUP_MAX_REJECTIONS).
+  rejectionCount   Int         @default(0) @map("rejection_count")
   createdAt        DateTime    @default(now()) @map("created_at")
   updatedAt        DateTime    @updatedAt @map("updated_at")
 
-  user  User           @relation(fields: [userId], references: [id], onDelete: Restrict)
-  proof UploadedAsset? @relation("TopupProof", fields: [proofAssetId], references: [id], onDelete: SetNull)
+  user       User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  proof      UploadedAsset?   @relation("TopupProof", fields: [proofAssetId], references: [id], onDelete: SetNull)
+  rejections TopupRejection[]
 
   @@index([userId, createdAt])
   @@index([status, createdAt])
   @@index([proofEtag])
   @@map("topup_requests")
+}
+
+/// Riwayat penolakan top up (11i): cuplikan bukti/pengirim saat ditolak. Bukti lama tetap
+/// tersimpan (aset ATTACHED) agar admin bisa membandingkan dengan bukti unggah ulang.
+model TopupRejection {
+  id               String    @id @default(cuid())
+  topupId          String    @map("topup_id")
+  reason           String
+  reviewedById     String    @map("reviewed_by_id")
+  reviewedAt       DateTime  @map("reviewed_at")
+  proofAssetId     String?   @unique @map("proof_asset_id")
+  proofEtag        String?   @map("proof_etag")
+  senderName       String?   @map("sender_name")
+  senderBank       String?   @map("sender_bank")
+  proofSubmittedAt DateTime? @map("proof_submitted_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  topup TopupRequest   @relation(fields: [topupId], references: [id], onDelete: Cascade)
+  proof UploadedAsset? @relation("TopupRejectionProof", fields: [proofAssetId], references: [id], onDelete: SetNull)
+
+  @@index([topupId, reviewedAt])
+  @@index([proofEtag])
+  @@map("topup_rejections")
 }
 
 enum WithdrawalStatus {

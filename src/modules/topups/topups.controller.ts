@@ -71,7 +71,13 @@ export class TopupsController {
   @Post(':id/proof')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: '"Kirim bukti" (11d) — unggah dulu via POST /uploads/signature purpose TOPUP_PROOF',
+    summary:
+      '"Kirim bukti" (11d) / "Unggah ulang bukti" (11i) — unggah dulu via POST /uploads/signature purpose TOPUP_PROOF',
+    description:
+      'AWAITING_TRANSFER (belum lewat batas transfer) → AWAITING_REVIEW. Juga REJECTED → ' +
+      'AWAITING_REVIEW selama `reuploadDeadline` belum lewat (24 jam sejak ditolak, maks. 3 ' +
+      'penolakan). 409 TOPUP_INVALID_STATE dengan `details.reason`: REUPLOAD_WINDOW_PASSED | ' +
+      'REUPLOAD_LIMIT | TOTAL_AMOUNT_IN_USE (nominal transfer sedang dipakai top up terbuka lain).',
   })
   @ApiOkResponse({ type: TopupResponse })
   proof(

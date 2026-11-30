@@ -270,6 +270,119 @@ describe('Saldo: top up, tarik saldo, ledger (e2e)', () => {
       expect((await submitProof(c.token, t.id)).status).toBe(409);
     });
 
+    it('unggah ulang bukti setelah ditolak (11i): batas 24 jam, riwayat admin, saldo masuk sekali', async () => {
+      const c = await customer();
+      const t = (await createTopup(c.token, 40_000).expect(201)).body as Topup;
+      expect((await submitProof(c.token, t.id)).status).toBe(200);
+      const reject = (reason: string) =>
+        http()
+          .post(`/api/v1/admin/topups/${t.id}/reject`)
+          .set('Authorization', admin)
+          .send({ reason })
+          .expect(200);
+      const mine = async () =>
+        (
+          await http()
+            .get(`/api/v1/wallet/topups/${t.id}`)
+            .set('Authorization', c.token)
+            .expect(200)
+        ).body as Record<string, unknown>;
+
+      await reject('Bukti transfer buram.');
+      expect(await mine()).toMatchObject({
+        status: 'REJECTED',
+        rejectReason: 'Bukti transfer buram.',
+        rejectionCount: 1,
+        reviewerName: expect.stringMatching(/Admin$/),
+        reuploadDeadline: expect.any(String),
+        proofUrl: expect.any(String),
+      });
+
+      const again = await submitProof(c.token, t.id);
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({
+        status: 'AWAITING_REVIEW',
+        rejectReason: null,
+        reviewedAt: null,
+        reviewerName: null,
+        rejectionCount: 1,
+        proofUrl: expect.any(String),
+      });
+      const detail = await http()
+        .get(`/api/v1/admin/topups/${t.id}`)
+        .set('Authorization', admin)
+        .expect(200);
+      expect(detail.body.rejections).toHaveLength(1);
+      expect(detail.body.rejections[0]).toMatchObject({
+        reason: 'Bukti transfer buram.',
+        proofUrl: expect.any(String),
+      });
+      expect(detail.body.rejections[0].proofUrl).not.toBe(detail.body.proofUrl);
+
+      // Tolak lagi lalu lewati jendela 24 jam → 409.
+      await reject('Nama pengirim tidak sesuai.');
+      await prisma().topupRequest.update({
+        where: { id: t.id },
+        data: { reviewedAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
+      });
+      const late = await submitProof(c.token, t.id);
+      expect(late.status).toBe(409);
+      expect(late.body).toMatchObject({
+        code: 'TOPUP_INVALID_STATE',
+        details: { reason: 'REUPLOAD_WINDOW_PASSED' },
+      });
+
+      await prisma().topupRequest.update({
+        where: { id: t.id },
+        data: { reviewedAt: new Date() },
+      });
+      expect((await submitProof(c.token, t.id)).status).toBe(200);
+      await http()
+        .post(`/api/v1/admin/topups/${t.id}/approve`)
+        .set('Authorization', admin)
+        .expect(200);
+      await http()
+        .post(`/api/v1/admin/topups/${t.id}/approve`)
+        .set('Authorization', admin)
+        .expect(409);
+      expect((await wallet(c.token)).available).toBe(t.totalAmount);
+      expect(await prisma().journalEntry.count({ where: { referenceId: t.id } })).toBe(1);
+      expect(await prisma().topupRejection.count({ where: { topupId: t.id } })).toBe(2);
+    });
+
+    it('unggah ulang ditolak: maks. 3 penolakan, nominal transfer dipakai top up terbuka lain', async () => {
+      const a = await customer();
+      const b = await customer();
+      const t = (await createTopup(a.token, 45_000).expect(201)).body as Topup;
+      await http()
+        .post(`/api/v1/admin/topups/${t.id}/reject`)
+        .set('Authorization', admin)
+        .send({ reason: 'Belum ada transfer masuk.' })
+        .expect(200);
+
+      // Top up lain (pengguna berbeda) kini memakai nominal transfer yang sama.
+      const other = (await createTopup(b.token, 30_000).expect(201)).body as Topup;
+      await prisma().topupRequest.update({
+        where: { id: other.id },
+        data: { amount: t.amount, uniqueCode: t.uniqueCode, totalAmount: t.totalAmount },
+      });
+      const clash = await submitProof(a.token, t.id);
+      expect(clash.status).toBe(409);
+      expect(clash.body).toMatchObject({
+        code: 'TOPUP_INVALID_STATE',
+        details: { reason: 'TOTAL_AMOUNT_IN_USE' },
+      });
+      await http()
+        .post(`/api/v1/wallet/topups/${other.id}/cancel`)
+        .set('Authorization', b.token)
+        .expect(200);
+
+      await prisma().topupRequest.update({ where: { id: t.id }, data: { rejectionCount: 3 } });
+      const limit = await submitProof(a.token, t.id);
+      expect(limit.status).toBe(409);
+      expect(limit.body.details).toEqual({ reason: 'REUPLOAD_LIMIT' });
+    });
+
     it('IDOR & role: top up orang lain 404; mitra tidak bisa top up; non-admin tidak bisa menyetujui', async () => {
       const a = await customer();
       const b = await customer();
