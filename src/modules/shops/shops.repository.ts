@@ -63,6 +63,15 @@ export interface BestSellerMenuRow {
   distance_m: number;
 }
 
+export interface PickupRow {
+  id: string;
+  ownerId: string;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+}
+
 /** Escape wildcard ILIKE agar input user diperlakukan sebagai teks biasa. */
 export function likePattern(q: string): string {
   return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -102,6 +111,16 @@ export class ShopsRepository {
     const rows = await this.prisma.$queryRaw<{ lat: number; lng: number }[]>`
       SELECT ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng FROM shops WHERE id = ${shopId}`;
     return { lat: Number(rows[0]?.lat), lng: Number(rows[0]?.lng) };
+  }
+
+  /** Pemilik, alamat & koordinat banyak warung dalam satu kueri (daftar pesanan, tanpa N+1). */
+  async pickupRows(shopIds: string[]): Promise<PickupRow[]> {
+    if (!shopIds.length) return [];
+    const rows = await this.prisma.$queryRaw<PickupRow[]>`
+      SELECT id, owner_id AS "ownerId", name, address,
+             ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng
+      FROM shops WHERE id IN (${Prisma.join(shopIds)})`;
+    return rows.map((r) => ({ ...r, lat: Number(r.lat), lng: Number(r.lng) }));
   }
 
   async distanceM(shopId: string, lat: number, lng: number): Promise<number | null> {

@@ -205,7 +205,14 @@ describe('Kirim barang (e2e)', () => {
         receiverName: 'Raka A.',
         senderName: 'Sinta R.',
         courier: null,
+        dropLocation: offsetKm(base, 6),
+        // Belum dijemput → posisi kurir & rute tidak dibagikan ke penerima.
+        courierLocation: null,
+        route: null,
+        etaMinutes: null,
       });
+      // Privasi: tanpa titik jemput & nomor HP.
+      expect(Object.keys(pub.body).filter((k) => /pickup|phone/i.test(k))).toEqual([]);
       await http()
         .get(`/api/v1/track/${token.slice(0, -1)}${token.endsWith('0') ? '1' : '0'}`)
         .expect(404);

@@ -7,6 +7,11 @@ export const ROUTES_CLIENT = Symbol('ROUTES_CLIENT');
 export interface RouteLeg {
   distanceMeters: number;
   durationSec: number;
+  /**
+   * Geometri rute: Google encoded polyline (presisi 5, kualitas OVERVIEW bawaan), dari origin ke
+   * destination. null bila Google tidak mengirimkannya.
+   */
+  polyline: string | null;
 }
 
 /** Port ke Google Routes API (di-mock di test). null = rute tidak ditemukan. */
@@ -16,10 +21,18 @@ export interface RoutesClient {
 
 const URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
 const TIMEOUT_MS = 8_000;
+/**
+ * Hanya field dasar. `routes.polyline.encodedPolyline` bukan pemicu SKU Pro/Enterprise (yang
+ * memicu: lalu lintas pada polyline / `extraComputations`, `routingPreference: TRAFFIC_AWARE*`,
+ * tol). Catatan: `travelMode: TWO_WHEELER` sendiri sudah tergolong SKU Enterprise.
+ */
+export const ROUTES_FIELD_MASK =
+  'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline';
 
 /**
- * Routes API, mode TWO_WHEELER (kurir motor; didukung di Indonesia). Field mask minimal agar
- * masuk SKU Compute Routes Essentials. Server key dibatasi IP + Routes/Geocoding.
+ * Routes API, mode TWO_WHEELER (kurir motor; didukung di Indonesia). Tanpa routingPreference
+ * (TRAFFIC_UNAWARE), polylineQuality/polylineEncoding bawaan (OVERVIEW, ENCODED_POLYLINE).
+ * Server key dibatasi IP + Routes/Geocoding.
  */
 @Injectable()
 export class GoogleRoutesClient implements RoutesClient {
@@ -32,7 +45,7 @@ export class GoogleRoutesClient implements RoutesClient {
       headers: {
         'content-type': 'application/json',
         'X-Goog-Api-Key': this.cfg.serverKey,
-        'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration',
+        'X-Goog-FieldMask': ROUTES_FIELD_MASK,
       },
       body: JSON.stringify({
         origin: point(origin),
@@ -45,13 +58,18 @@ export class GoogleRoutesClient implements RoutesClient {
     });
     if (!res.ok) throw new Error(`Routes API ${res.status}`);
     const body = (await res.json()) as {
-      routes?: { distanceMeters?: number; duration?: string }[];
+      routes?: {
+        distanceMeters?: number;
+        duration?: string;
+        polyline?: { encodedPolyline?: string };
+      }[];
     };
     const route = body.routes?.[0];
     if (!route?.distanceMeters) return null;
     return {
       distanceMeters: route.distanceMeters,
       durationSec: Number.parseInt(route.duration ?? '0', 10) || 0,
+      polyline: route.polyline?.encodedPolyline || null,
     };
   }
 }

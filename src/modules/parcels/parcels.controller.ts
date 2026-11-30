@@ -19,7 +19,7 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { CurrentUser, Public, Roles } from '@/common/decorators';
+import { CurrentUser, Roles } from '@/common/decorators';
 import type { Paginated } from '@/common/dto/pagination.dto';
 import { IdempotencyInterceptor } from '@/common/interceptors/idempotency.interceptor';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
@@ -38,7 +38,6 @@ import {
   ParcelQuoteResponse,
   ParcelResponse,
   PickupParcelDto,
-  PublicTrackingResponse,
 } from './dto/parcel.dto';
 import { HistoryService } from './history.service';
 import { ParcelsQueryService } from './parcels-query.service';
@@ -201,22 +200,5 @@ export class CourierParcelsController {
   ): Promise<CourierParcelResponse> {
     await this.parcels.deliver(this.query.courier(u.id), id, dto.pin);
     return this.query.getForCourier(u.id, id);
-  }
-}
-
-@ApiTags('lacak publik')
-@Controller('track')
-export class PublicTrackingController {
-  constructor(private readonly query: ParcelsQueryService) {}
-
-  @Public()
-  @Get(':token')
-  @ApiOperation({
-    summary: 'Halaman lacak untuk penerima (tanpa login) — status, kurir, PIN serah terima',
-    description: 'Token dari `trackingUrl` pengirim. Token salah/kedaluwarsa → 404.',
-  })
-  @ApiOkResponse({ type: PublicTrackingResponse })
-  track(@Param('token') token: string): Promise<PublicTrackingResponse> {
-    return this.query.publicTracking(token);
   }
 }

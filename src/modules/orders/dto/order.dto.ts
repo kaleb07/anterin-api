@@ -198,6 +198,16 @@ export class OrderItemResponse {
   removed!: boolean;
 }
 
+export class OrderShopResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty({ example: 'Bakmi Jaya', description: 'Nama warung saat pesanan dibuat' })
+  name!: string;
+  @ApiProperty({ example: 'Jl. Dipatiukur No. 12, Coblong', description: 'Alamat warung saat ini' })
+  address!: string;
+  @ApiProperty({ type: LatLngDto, description: 'Titik jemput (marker warung di peta lacak)' })
+  location!: LatLngDto;
+}
+
 export class OrderDeliveryResponse {
   @ApiProperty({ nullable: true, type: String, example: 'Rumah' }) label!: string | null;
   @ApiProperty() address!: string;
@@ -267,7 +277,7 @@ class OrderBase {
 
 /** Pelanggan (04c, 05c, 05g, 06c, 06d). */
 export class OrderResponse extends OrderBase {
-  @ApiProperty() shop!: { id: string; name: string };
+  @ApiProperty({ type: OrderShopResponse }) shop!: OrderShopResponse;
   @ApiProperty({ type: OrderDeliveryResponse }) delivery!: OrderDeliveryResponse;
   @ApiProperty({ type: OrderPaymentResponse }) payment!: OrderPaymentResponse;
   @ApiProperty({ nullable: true, type: OrderCourierResponse })

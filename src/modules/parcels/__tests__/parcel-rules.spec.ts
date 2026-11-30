@@ -12,6 +12,7 @@ import {
   parcelActions,
   parcelFee,
   parcelSettlementLines,
+  publicLiveAllowed,
   splitParcel,
 } from '../parcel-rules';
 
@@ -107,5 +108,14 @@ describe('ongkir & pembagian', () => {
         },
       ),
     );
+  });
+});
+
+describe('lacak publik: privasi posisi kurir', () => {
+  it.each(ALL)('%s', (status) => {
+    const carried = status === 'PICKED_UP' || status === 'IN_TRANSIT';
+    expect(publicLiveAllowed({ status, courierId: 'kurir1' })).toBe(carried);
+    // Tanpa kurir ditugaskan tidak pernah dibagikan.
+    expect(publicLiveAllowed({ status, courierId: null })).toBe(false);
   });
 });

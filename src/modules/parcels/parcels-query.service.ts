@@ -22,6 +22,7 @@ import {
   type ParcelActor,
   PARCEL_ACTIVE,
   PARCEL_CANCELLED,
+  PARCEL_COURIER_ACTIVE,
   PARCEL_SIZES,
   PIN_MAX_ATTEMPTS,
   parcelActions,
@@ -30,6 +31,12 @@ import { type ParcelActorRef, ParcelsService } from './parcels.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 
 type ParcelWithProof = Parcel & { pickupProof: UploadedAsset | null };
+
+/** Bagian live halaman lacak publik — diisi TrackingService (Redis), sudah difilter privasi. */
+export type PublicLiveTracking = Pick<
+  PublicTrackingResponse,
+  'courierLocation' | 'route' | 'etaMinutes'
+>;
 
 const SENDER_LABEL: Record<ParcelStatus, string> = {
   SEARCHING_COURIER: 'Mencari kurir',
@@ -58,7 +65,7 @@ export const GOODS_LABEL: Record<ParcelGoodsType, string> = {
 };
 
 const COURIER_TAB: Record<(typeof COURIER_PARCEL_TABS)[number], ParcelStatus[]> = {
-  ACTIVE: ['ASSIGNED', 'PICKED_UP', 'IN_TRANSIT'],
+  ACTIVE: [...PARCEL_COURIER_ACTIVE],
   DONE: ['DELIVERED', 'CANCELLED_BY_CUSTOMER'],
 };
 
@@ -189,13 +196,22 @@ export class ParcelsQueryService implements OnModuleInit {
 
   // ───────────── Publik (penerima) ─────────────
 
-  async publicTracking(token: string): Promise<PublicTrackingResponse> {
+  /** Kiriman dari token lacak publik; token salah/kedaluwarsa → 404. */
+  async publicParcel(token: string): Promise<Parcel> {
     const id = this.parcels.parcelIdFromToken(token);
     const p = id ? await this.prisma.parcel.findUnique({ where: { id } }) : null;
     // Tautan berlaku sampai 7 hari setelah kiriman berakhir.
     const endedAt = p?.deliveredAt ?? p?.cancelledAt;
     if (!p || (endedAt && Date.now() - endedAt.getTime() > 7 * 86_400_000))
       throw new NotFoundException();
+    return p;
+  }
+
+  /**
+   * Respons lacak publik. Tanpa titik jemput & tanpa nomor HP pengirim/kurir (privasi);
+   * `live` (posisi kurir, rute, menit) dari TrackingService.publicLive.
+   */
+  async publicTracking(p: Parcel, live: PublicLiveTracking): Promise<PublicTrackingResponse> {
     const couriers = await this.couriers([p]);
     const c = p.courierId ? couriers.get(p.courierId) : undefined;
     return {
@@ -205,10 +221,14 @@ export class ParcelsQueryService implements OnModuleInit {
       senderName: shortName(p.senderName),
       receiverName: shortName(p.receiverName),
       dropAddress: p.dropAddress,
+      dropLocation: { lat: p.dropLat, lng: p.dropLng },
       pin: PARCEL_ACTIVE.includes(p.status) ? this.parcels.pinOf(p) : null,
       courier: c ? { name: c.name, vehicle: c.vehicle, plate: c.plate } : null,
       timeline: timeline(p),
       eta: eta(p),
+      courierLocation: live.courierLocation,
+      route: live.route,
+      etaMinutes: live.etaMinutes,
     };
   }
 
@@ -234,7 +254,7 @@ export class ParcelsQueryService implements OnModuleInit {
   async busyCourierIds(ids: string[]): Promise<Set<string>> {
     if (!ids.length) return new Set();
     const rows = await this.prisma.parcel.findMany({
-      where: { courierId: { in: ids }, status: { in: ['ASSIGNED', 'PICKED_UP', 'IN_TRANSIT'] } },
+      where: { courierId: { in: ids }, status: { in: [...PARCEL_COURIER_ACTIVE] } },
       select: { courierId: true },
       distinct: ['courierId'],
     });
@@ -244,7 +264,7 @@ export class ParcelsQueryService implements OnModuleInit {
   /** Kiriman yang sedang dijemput/diantar kurir. */
   async activeForCourier(courierId: string): Promise<CourierJob[]> {
     const rows = await this.prisma.parcel.findMany({
-      where: { courierId, status: { in: ['ASSIGNED', 'PICKED_UP', 'IN_TRANSIT'] } },
+      where: { courierId, status: { in: [...PARCEL_COURIER_ACTIVE] } },
     });
     return rows.map((p) => ({
       type: 'PARCEL' as const,

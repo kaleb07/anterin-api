@@ -302,7 +302,12 @@ describe('Dispatch & live tracking (e2e)', () => {
       const ack = await emitAck<{ ok: boolean; jobs: number }>(sb, 'location:update', moved);
       expect(ack).toMatchObject({ ok: true, jobs: 1 });
       expect(await loc).toMatchObject({ lat: moved.lat, courierId: b.userId });
-      expect(await eta).toMatchObject({ target: 'PICKUP', minutes: expect.any(Number) });
+      // Tanpa GOOGLE_MAPS_SERVER_KEY (test) → estimasi tanpa geometri.
+      expect(await eta).toMatchObject({
+        target: 'PICKUP',
+        minutes: expect.any(Number),
+        polyline: null,
+      });
 
       expect(await emitAck(sb, 'location:update', moved)).toEqual({
         ok: false,
@@ -330,9 +335,90 @@ describe('Dispatch & live tracking (e2e)', () => {
       }>(senderSocket, 'subscribe', { type: 'PARCEL', id: parcelId });
       expect(again).toMatchObject({
         ok: true,
-        location: { lat: moved.lat },
-        eta: { target: 'PICKUP' },
+        location: { lat: moved.lat, stale: false },
+        eta: { target: 'PICKUP', polyline: null },
       });
+    });
+
+    it('snapshot: heartbeat habis → posisi terakhir (stale); lacak publik hanya saat paket dibawa', async () => {
+      const redis = ctx.app.get<Redis>(REDIS_CLIENT);
+      await redis.del(`courier:loc:${b.userId}`); // heartbeat 30 dtk habis, courier:last (5 menit) masih ada
+      const stale = await emitAck<{ ok: boolean; location: unknown }>(senderSocket, 'subscribe', {
+        type: 'PARCEL',
+        id: parcelId,
+      });
+      expect(stale).toMatchObject({
+        ok: true,
+        location: { courierId: b.userId, ts: expect.any(Number), stale: true },
+      });
+
+      const detail = await http()
+        .get(`/api/v1/parcels/${parcelId}`)
+        .set('Authorization', s.token)
+        .expect(200);
+      const token = (detail.body.trackingUrl as string).split('/lacak/')[1];
+      const track = async () =>
+        (await http().get(`/api/v1/track/${token}`).expect(200)).body as Record<string, unknown>;
+
+      // ASSIGNED (kurir menuju titik jemput) → posisi kurir tidak dibagikan ke penerima.
+      expect(await track()).toMatchObject({
+        status: 'ASSIGNED',
+        courier: { name: 'Budi S.' },
+        dropLocation: DROP,
+        courierLocation: null,
+        route: null,
+        etaMinutes: null,
+      });
+
+      const now = new Date();
+      await prisma().parcel.update({
+        where: { id: parcelId },
+        data: { status: 'PICKED_UP', pickedUpAt: now },
+      });
+      await redis.set(
+        `eta:last:PARCEL:${parcelId}`,
+        JSON.stringify({
+          type: 'PARCEL',
+          id: parcelId,
+          target: 'DROP',
+          distanceMeters: 2_500,
+          durationSec: 420,
+          minutes: 7,
+          arrivesAt: new Date(now.getTime() + 420_000).toISOString(),
+          computedAt: now.toISOString(),
+          polyline: '~p_i@{u|pS??',
+        }),
+        'EX',
+        600,
+      );
+      const live = await track();
+      expect(live).toMatchObject({
+        status: 'PICKED_UP',
+        courierLocation: {
+          lat: expect.any(Number),
+          lng: expect.any(Number),
+          ts: expect.any(Number),
+          stale: true,
+        },
+        route: '~p_i@{u|pS??',
+        etaMinutes: 7,
+      });
+      expect(Object.keys(live.courierLocation as object).sort()).toEqual([
+        'heading',
+        'lat',
+        'lng',
+        'stale',
+        'ts',
+      ]);
+      expect(Object.keys(live).filter((k) => /pickup|phone/i.test(k))).toEqual([]);
+
+      // Kembalikan keadaan untuk test berikutnya.
+      await prisma().parcel.update({
+        where: { id: parcelId },
+        data: { status: 'ASSIGNED', pickedUpAt: null },
+      });
+      await redis.del(`eta:last:PARCEL:${parcelId}`);
+      await keepAlive();
     });
 
     it('AC: ETA dihitung maks 1×/menit per pekerjaan walau lokasi masuk tiap 5 dtk', async () => {

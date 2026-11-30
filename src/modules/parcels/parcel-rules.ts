@@ -62,6 +62,23 @@ export const PARCEL_ACTIVE: readonly ParcelStatus[] = [
   'PICKED_UP',
   'IN_TRANSIT',
 ];
+/** Kurir sedang menjemput/membawa kiriman: lokasi & ETA disiarkan, kurir dianggap sibuk untuk dispatch. */
+export const PARCEL_COURIER_ACTIVE: readonly ParcelStatus[] = [
+  'ASSIGNED',
+  'PICKED_UP',
+  'IN_TRANSIT',
+];
+/** Lokasi kurir & rute boleh dilihat penerima (halaman lacak publik) hanya selama paket dibawa. */
+export const PARCEL_PUBLIC_LIVE: readonly ParcelStatus[] = ['PICKED_UP', 'IN_TRANSIT'];
+
+/**
+ * Privasi kurir di halaman lacak publik: posisi hanya dibagikan setelah paket dijemput sampai
+ * kiriman berakhir, dan hanya bila ada kurir yang ditugaskan.
+ */
+export function publicLiveAllowed(p: { status: ParcelStatus; courierId: string | null }): boolean {
+  return p.courierId !== null && PARCEL_PUBLIC_LIVE.includes(p.status);
+}
+
 export const PARCEL_CANCELLED: readonly ParcelStatus[] = [
   'NO_COURIER',
   'CANCELLED_BY_CUSTOMER',

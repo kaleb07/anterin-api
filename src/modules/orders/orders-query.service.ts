@@ -20,7 +20,12 @@ import type {
   OrderResponse,
 } from './dto/order.dto';
 import { baseResponse, estimateArrival, shortName, timeline } from './order-presenter';
-import { ACTIVE_STATUSES, CANCELLED_STATUSES, canCustomerCancel } from './order-state-machine';
+import {
+  ACTIVE_STATUSES,
+  CANCELLED_STATUSES,
+  COURIER_ACTIVE_STATUSES,
+  canCustomerCancel,
+} from './order-state-machine';
 import type { ActorRef } from './orders.service';
 
 type OrderWithItems = Order & { items: OrderItem[] };
@@ -52,7 +57,7 @@ const MERCHANT_TAB: Record<(typeof MERCHANT_TABS)[number], OrderStatus[]> = {
   CANCELLED: [...CANCELLED_STATUSES],
 };
 const COURIER_TAB: Record<(typeof COURIER_TABS)[number], OrderStatus[]> = {
-  ACTIVE: ['ACCEPTED', 'COOKING', 'READY', 'PICKED_UP'],
+  ACTIVE: [...COURIER_ACTIVE_STATUSES],
   DONE: ['DELIVERED'],
 };
 
@@ -118,11 +123,20 @@ export class OrdersQueryService implements OnModuleInit {
   }
 
   async toCustomer(rows: OrderWithItems[]): Promise<OrderResponse[]> {
-    const couriers = await this.couriers(rows);
+    const [couriers, shops] = await Promise.all([
+      this.couriers(rows),
+      // Satu kueri untuk semua warung di halaman ini (relasi Restrict → warung selalu ada).
+      this.shops.pickupInfos(rows.map((r) => r.shopId)),
+    ]);
     const now = new Date();
     return rows.map((o) => ({
       ...baseResponse(o, 'CUSTOMER'),
-      shop: { id: o.shopId, name: o.shopName },
+      shop: {
+        id: o.shopId,
+        name: o.shopName,
+        address: shops.get(o.shopId)!.address,
+        location: shops.get(o.shopId)!.location,
+      },
       delivery: delivery(o),
       payment: {
         originalSubtotal: o.originalSubtotal,
@@ -256,13 +270,7 @@ export class OrdersQueryService implements OnModuleInit {
   }
 
   async toCourier(rows: OrderWithItems[]): Promise<CourierOrderResponse[]> {
-    const pickups = new Map(
-      await Promise.all(
-        [...new Set(rows.map((r) => r.shopId))].map(
-          async (id) => [id, await this.shops.pickupInfo(id)] as const,
-        ),
-      ),
-    );
+    const pickups = await this.shops.pickupInfos(rows.map((r) => r.shopId));
     return rows.map((o) => {
       const p = pickups.get(o.shopId)!;
       return {
@@ -305,7 +313,7 @@ export class OrdersQueryService implements OnModuleInit {
     const rows = await this.prisma.order.findMany({
       where: {
         courierId: { in: ids },
-        status: { in: ['ACCEPTED', 'COOKING', 'READY', 'PICKED_UP'] },
+        status: { in: [...COURIER_ACTIVE_STATUSES] },
       },
       select: { courierId: true },
       distinct: ['courierId'],
@@ -316,7 +324,7 @@ export class OrdersQueryService implements OnModuleInit {
   /** Pesanan yang sedang dibawa/dijemput kurir. */
   async activeForCourier(courierId: string): Promise<CourierJob[]> {
     const rows = await this.prisma.order.findMany({
-      where: { courierId, status: { in: ['ACCEPTED', 'COOKING', 'READY', 'PICKED_UP'] } },
+      where: { courierId, status: { in: [...COURIER_ACTIVE_STATUSES] } },
       select: {
         id: true,
         code: true,

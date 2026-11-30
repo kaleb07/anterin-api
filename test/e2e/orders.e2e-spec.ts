@@ -27,6 +27,7 @@ interface Order {
   payment: { total: number; itemDiscount: number; subtotal: number; deliveryFee: number };
   timeline: { step: string; at: string | null }[];
   courier: { name: string; plate: string } | null;
+  shop: { id: string; name: string; address: string; location: { lat: number; lng: number } };
 }
 
 describe('Pesanan makanan (e2e)', () => {
@@ -223,6 +224,18 @@ describe('Pesanan makanan (e2e)', () => {
         actions: ['CANCEL'],
       });
       expect(o.payment.total).toBeGreaterThan(0);
+      // Marker warung di peta lacak (05c)
+      expect(o.shop).toEqual({
+        id: shopId,
+        name: 'Bakmi Jaya Order',
+        address: expect.any(String),
+        location: { lat: expect.closeTo(base.lat, 6), lng: expect.closeTo(base.lng, 6) },
+      });
+      const list = await http()
+        .get('/api/v1/orders?tab=ACTIVE')
+        .set('Authorization', c.token)
+        .expect(200);
+      expect((list.body.items as Order[]).find((x) => x.id === o.id)?.shop).toEqual(o.shop);
       expect(await balances(ctx, c.token)).toEqual({
         available: c.funded - o.payment.total,
         held: o.payment.total,

@@ -17,8 +17,9 @@ const DETOUR_FACTOR = 1.3;
 const AVG_SPEED_KMH = 22;
 
 /**
- * Jarak & durasi rute motor. Hemat kuota Google: cache Redis 60 dtk per pasangan titik yang
- * dibulatkan ±50 m. Tanpa API key (dev/test) atau saat API gagal → estimasi, ditandai ESTIMATE.
+ * Jarak, durasi & geometri (encoded polyline) rute motor. Hemat kuota Google: cache Redis 60 dtk
+ * per pasangan titik yang dibulatkan ±50 m (polyline ikut di-cache). Tanpa API key (dev/test) atau
+ * saat API gagal → estimasi garis lurus tanpa geometri (`polyline: null`), ditandai ESTIMATE.
  */
 @Injectable()
 export class MapsService {
@@ -33,7 +34,11 @@ export class MapsService {
 
     const key = `maps:route:${roundForCache(origin)}:${roundForCache(destination)}`;
     const cached = await this.redis.get(key);
-    if (cached) return JSON.parse(cached) as RouteResult;
+    if (cached) {
+      const hit = JSON.parse(cached) as RouteResult;
+      // Entri cache dari versi sebelum polyline ditambahkan.
+      return { ...hit, polyline: hit.polyline ?? null };
+    }
 
     try {
       const leg = await this.routes.computeRoute(origin, destination);
@@ -53,6 +58,7 @@ export class MapsService {
     return {
       distanceMeters,
       durationSec: Math.round((distanceMeters / 1000 / AVG_SPEED_KMH) * 3600),
+      polyline: null,
       source: 'ESTIMATE',
     };
   }

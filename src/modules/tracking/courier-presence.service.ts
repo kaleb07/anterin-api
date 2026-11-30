@@ -77,6 +77,16 @@ export class CourierPresenceService {
     return raw ? (JSON.parse(raw) as CourierFix) : null;
   }
 
+  /**
+   * Posisi terbaik yang diketahui: segar (≤30 dtk, `stale: false`), atau bila heartbeat sudah
+   * habis, posisi terakhir (≤5 menit, `stale: true`). null bila tidak ada keduanya / sudah offline.
+   */
+  async latest(courierId: string): Promise<(CourierFix & { stale: boolean }) | null> {
+    const [alive, last] = await this.redis.mget(aliveKey(courierId), lastKey(courierId));
+    const raw = alive ?? last;
+    return raw ? { ...(JSON.parse(raw) as CourierFix), stale: !alive } : null;
+  }
+
   /** A01 "kurir online": online & masih mengirim lokasi. */
   async onlineCount(): Promise<number> {
     const ids = await this.redis.zrange(GEO_KEY, 0, -1);

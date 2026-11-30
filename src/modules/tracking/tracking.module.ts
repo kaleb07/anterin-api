@@ -8,6 +8,7 @@ import { OrdersModule } from '@/modules/orders/orders.module';
 import { ParcelsModule } from '@/modules/parcels/parcels.module';
 import { CourierPresenceService } from './courier-presence.service';
 import { CourierStatusController } from './courier-status.controller';
+import { PublicTrackingController } from './public-tracking.controller';
 import { TrackingGateway } from './tracking.gateway';
 import { TrackingProcessor } from './tracking.processor';
 import { TrackingService } from './tracking.service';
@@ -21,7 +22,7 @@ import { TrackingService } from './tracking.service';
     OrdersModule,
     ParcelsModule,
   ],
-  controllers: [CourierStatusController],
+  controllers: [CourierStatusController, PublicTrackingController],
   providers: [CourierPresenceService, TrackingService, TrackingGateway, TrackingProcessor],
   exports: [CourierPresenceService, TrackingService],
 })

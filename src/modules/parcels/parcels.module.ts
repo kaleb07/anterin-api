@@ -9,11 +9,7 @@ import { TicketsModule } from '@/modules/tickets/tickets.module';
 import { UploadsModule } from '@/modules/uploads/uploads.module';
 import { UsersModule } from '@/modules/users/users.module';
 import { HistoryService } from './history.service';
-import {
-  CourierParcelsController,
-  CustomerParcelsController,
-  PublicTrackingController,
-} from './parcels.controller';
+import { CourierParcelsController, CustomerParcelsController } from './parcels.controller';
 import { ParcelsProcessor } from './parcels.processor';
 import { ParcelsQueryService } from './parcels-query.service';
 import { ParcelsService } from './parcels.service';
@@ -29,7 +25,7 @@ import { ParcelsService } from './parcels.service';
     ServiceAreasModule,
     OrdersModule,
   ],
-  controllers: [CustomerParcelsController, CourierParcelsController, PublicTrackingController],
+  controllers: [CustomerParcelsController, CourierParcelsController],
   providers: [ParcelsService, ParcelsQueryService, HistoryService, ParcelsProcessor],
   exports: [ParcelsService, ParcelsQueryService],
 })

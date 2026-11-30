@@ -280,6 +280,24 @@ export class CourierParcelResponse extends ParcelBase {
   @ApiProperty() pinLocked!: boolean;
 }
 
+/** Posisi kurir untuk penerima (tanpa kecepatan, tanpa id kurir). */
+export class PublicCourierLocation {
+  @ApiProperty({ example: -6.8871 }) lat!: number;
+  @ApiProperty({ example: 107.5882 }) lng!: number;
+  @ApiProperty({ nullable: true, type: Number, example: 270, description: 'Arah (derajat 0–360)' })
+  heading!: number | null;
+  @ApiProperty({
+    example: 1764500000000,
+    description: 'Waktu posisi dari perangkat kurir (epoch ms) — "Lokasi terakhir HH.MM"',
+  })
+  ts!: number;
+  @ApiProperty({
+    description:
+      'true = kurir tidak mengirim lokasi > 30 dtk; ini posisi terakhir yang diterima (≤5 menit)',
+  })
+  stale!: boolean;
+}
+
 /** Halaman lacak publik untuk penerima (tanpa login, via token). */
 export class PublicTrackingResponse {
   @ApiProperty({ example: 'ANT-2402' }) code!: string;
@@ -288,6 +306,8 @@ export class PublicTrackingResponse {
   @ApiProperty({ example: 'Sinta R.' }) senderName!: string;
   @ApiProperty({ example: 'Raka A.' }) receiverName!: string;
   @ApiProperty() dropAddress!: string;
+  @ApiProperty({ type: LatLngDto, description: 'Titik antar (marker tujuan di peta)' })
+  dropLocation!: LatLngDto;
   @ApiProperty({
     nullable: true,
     type: String,
@@ -298,6 +318,27 @@ export class PublicTrackingResponse {
   courier!: { name: string; vehicle: string; plate: string } | null;
   @ApiProperty({ type: [ParcelTimelineStep] }) timeline!: ParcelTimelineStep[];
   @ApiProperty({ nullable: true, type: OrderEtaResponse }) eta!: OrderEtaResponse | null;
+  @ApiProperty({
+    nullable: true,
+    type: PublicCourierLocation,
+    description:
+      'Posisi kurir — hanya saat PICKED_UP/IN_TRANSIT dengan kurir ditugaskan dan ada posisi ≤5 menit; selain itu null',
+  })
+  courierLocation!: PublicCourierLocation | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description:
+      'Rute kurir → titik antar dari ETA terakhir (Google encoded polyline, presisi 5). null sebelum dijemput, setelah selesai, atau mode estimasi',
+  })
+  route!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    example: 12,
+    description: 'Menit tiba dari ETA live terakhir (target titik antar); null bila belum ada',
+  })
+  etaMinutes!: number | null;
 }
 
 export class CustomerHistoryQueryDto extends PaginationQueryDto {

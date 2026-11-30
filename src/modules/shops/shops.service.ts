@@ -38,6 +38,14 @@ type ShopWithMedia = Shop & { banner: UploadedAsset | null };
 type ItemWithPhoto = MenuItem & { photo: UploadedAsset | null };
 type SpecialPrices = Map<string, { price: number; title: string; endsAt: Date }>;
 
+/** Data jemput warung untuk pesanan: pemilik (penerima hasil), nama, alamat, titik. */
+export interface PickupInfo {
+  ownerId: string;
+  name: string;
+  address: string;
+  location: { lat: number; lng: number };
+}
+
 /** Rating warung untuk respons: rata-rata dibulatkan 1 desimal (null bila belum ada ulasan). */
 export const shopRating = (sum: number, count: number) => ({
   average: count > 0 ? Math.round((sum / count) * 10) / 10 : null,
@@ -206,18 +214,29 @@ export class ShopsService {
   }
 
   /** Data jemput untuk pesanan (Fase 6): pemilik (penerima hasil), nama, alamat, titik. */
-  async pickupInfo(shopId: string): Promise<{
-    ownerId: string;
-    name: string;
-    address: string;
-    location: { lat: number; lng: number };
-  }> {
+  async pickupInfo(shopId: string): Promise<PickupInfo> {
     const shop = await this.prisma.shop.findUnique({
       where: { id: shopId },
       select: { ownerId: true, name: true, address: true },
     });
     if (!shop) throw new NotFoundException();
     return { ...shop, location: await this.repo.location(shopId) };
+  }
+
+  /** `pickupInfo` untuk banyak warung sekaligus (satu kueri). Warung yang tidak ada tidak masuk map. */
+  async pickupInfos(shopIds: string[]): Promise<Map<string, PickupInfo>> {
+    const rows = await this.repo.pickupRows([...new Set(shopIds)]);
+    return new Map(
+      rows.map((r) => [
+        r.id,
+        {
+          ownerId: r.ownerId,
+          name: r.name,
+          address: r.address,
+          location: { lat: r.lat, lng: r.lng },
+        },
+      ]),
+    );
   }
 
   // ───────────── Merchant (M10) ─────────────

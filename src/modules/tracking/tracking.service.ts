@@ -4,11 +4,19 @@ import type { Redis } from 'ioredis';
 import { JOB_STATUS_EVENT, type JobStatusEvent, type JobType } from '@/common/events/job-events';
 import { haversineMeters } from '@/common/utils/geo';
 import { MapsService } from '@/infrastructure/maps/maps.service';
+import type { Parcel } from '@/infrastructure/prisma/generated/client';
+import type { OrderStatus, ParcelStatus } from '@/infrastructure/prisma/generated/enums';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
 import { WorkAreasService, type WorkAreaPresence } from '@/modules/couriers/work-areas.service';
+import { COURIER_ACTIVE_STATUSES } from '@/modules/orders/order-state-machine';
 import { type CourierJob, OrdersQueryService } from '@/modules/orders/orders-query.service';
-import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
+import type { PublicTrackingResponse } from '@/modules/parcels/dto/parcel.dto';
+import { PARCEL_COURIER_ACTIVE, publicLiveAllowed } from '@/modules/parcels/parcel-rules';
+import {
+  type PublicLiveTracking,
+  ParcelsQueryService,
+} from '@/modules/parcels/parcels-query.service';
 import { type CourierFix, CourierPresenceService } from './courier-presence.service';
 import { RealtimeService } from '@/infrastructure/realtime/realtime.service';
 
@@ -45,6 +53,36 @@ export interface EtaPayload {
   minutes: number;
   arrivesAt: string;
   computedAt: string;
+  /**
+   * Rute dari posisi kurir (saat ETA dihitung) ke target: Google encoded polyline presisi 5.
+   * null bila mode estimasi (tanpa Routes API) atau Google tidak mengirim geometri.
+   */
+  polyline: string | null;
+}
+
+/** Posisi kurir di ack `subscribe`. */
+export interface CourierLocationSnapshot {
+  courierId: string;
+  lat: number;
+  lng: number;
+  heading: number | null;
+  speed: number | null;
+  /** Waktu perangkat kurir (epoch ms). */
+  ts: number;
+  /** true = heartbeat (30 dtk) sudah habis; ini posisi terakhir yang diterima (≤5 menit). */
+  stale: boolean;
+}
+
+export interface TrackingSnapshot {
+  location: CourierLocationSnapshot | null;
+  eta: EtaPayload | null;
+}
+
+/** Status pekerjaan saat lokasi & ETA kurir disiarkan ke room-nya. */
+export function isCourierActive(type: JobType, status: string): boolean {
+  return type === 'FOOD'
+    ? COURIER_ACTIVE_STATUSES.includes(status as OrderStatus)
+    : PARCEL_COURIER_ACTIVE.includes(status as ParcelStatus);
 }
 
 export type IngestResult =
@@ -132,29 +170,64 @@ export class TrackingService {
     return type === 'FOOD' ? this.orders.canWatch(user, id) : this.parcels.canWatch(user, id);
   }
 
-  /** Untuk ack `subscribe`: posisi kurir & ETA terakhir agar peta langsung terisi. */
-  async snapshot(
-    type: JobType,
-    id: string,
-  ): Promise<{ location: unknown; eta: EtaPayload | null }> {
-    const courierId = await this.courierOf(type, id);
-    const [location, eta] = await Promise.all([
-      courierId ? this.presence.location(courierId) : null,
-      this.redis.get(`eta:last:${type}:${id}`),
+  /**
+   * Untuk ack `subscribe`: posisi kurir & ETA terakhir agar peta langsung terisi. Posisi segar
+   * (≤30 dtk) selalu dipakai bila ada; bila heartbeat habis dan pekerjaan masih aktif untuk kurir
+   * yang ditugaskan, posisi terakhir (≤5 menit) dikirim dengan `stale: true`.
+   */
+  async snapshot(type: JobType, id: string): Promise<TrackingSnapshot> {
+    const job = await this.jobOf(type, id);
+    const courierId = job?.courierId ?? null;
+    const [fix, eta] = await Promise.all([
+      courierId
+        ? isCourierActive(type, job!.status)
+          ? this.presence.latest(courierId)
+          : this.presence.location(courierId).then((f) => (f ? { ...f, stale: false } : null))
+        : null,
+      this.lastEta(type, id),
     ]);
     return {
-      location: location
-        ? {
-            courierId,
-            lat: location.lat,
-            lng: location.lng,
-            heading: location.heading,
-            speed: location.speed,
-            ts: location.ts,
-          }
-        : null,
-      eta: eta ? (JSON.parse(eta) as EtaPayload) : null,
+      location:
+        fix && courierId
+          ? {
+              courierId,
+              lat: fix.lat,
+              lng: fix.lng,
+              heading: fix.heading,
+              speed: fix.speed,
+              ts: fix.ts,
+              stale: fix.stale,
+            }
+          : null,
+      eta,
     };
+  }
+
+  /**
+   * Bagian live halaman lacak publik (penerima, tanpa login). Privasi kurir: hanya saat paket
+   * dibawa (PICKED_UP/IN_TRANSIT) oleh kurir yang ditugaskan; rute & menit hanya bila ETA terakhir
+   * menuju titik antar. Tanpa titik jemput & tanpa nomor HP.
+   */
+  async publicLive(p: Pick<Parcel, 'id' | 'status' | 'courierId'>): Promise<PublicLiveTracking> {
+    if (!publicLiveAllowed(p)) return { courierLocation: null, route: null, etaMinutes: null };
+    const [fix, eta] = await Promise.all([
+      this.presence.latest(p.courierId!),
+      this.lastEta('PARCEL', p.id),
+    ]);
+    const toDrop = eta?.target === 'DROP' ? eta : null;
+    return {
+      courierLocation: fix
+        ? { lat: fix.lat, lng: fix.lng, heading: fix.heading, ts: fix.ts, stale: fix.stale }
+        : null,
+      route: toDrop?.polyline ?? null,
+      etaMinutes: toDrop?.minutes ?? null,
+    };
+  }
+
+  /** GET /track/:token — data kiriman + posisi kurir/rute (lihat `publicLive`). */
+  async publicTracking(token: string): Promise<PublicTrackingResponse> {
+    const p = await this.parcels.publicParcel(token);
+    return this.parcels.publicTracking(p, await this.publicLive(p));
   }
 
   /** Status pekerjaan berubah → siarkan ke room; cache pekerjaan kurir dibuang. */
@@ -237,6 +310,7 @@ export class TrackingService {
       minutes: Math.max(1, Math.round(route.durationSec / 60)),
       arrivesAt: new Date(fix.receivedAt + route.durationSec * 1000).toISOString(),
       computedAt: new Date(fix.receivedAt).toISOString(),
+      polyline: route.polyline,
     };
     await this.redis.set(`eta:last:${job.type}:${job.id}`, JSON.stringify(eta), 'EX', 600);
     this.realtime.toJob(job.type, job.id, 'eta', eta);
@@ -267,11 +341,21 @@ export class TrackingService {
     return presence;
   }
 
-  private async courierOf(type: JobType, id: string): Promise<string | null> {
-    const row =
-      type === 'FOOD'
-        ? await this.orders.getById(id).catch(() => null)
-        : (await this.parcels.byIds([id]))[0];
-    return row?.courierId ?? null;
+  /** ETA terakhir (≤10 menit). Payload lama (sebelum ada polyline) dinormalkan ke `polyline: null`. */
+  private async lastEta(type: JobType, id: string): Promise<EtaPayload | null> {
+    const raw = await this.redis.get(`eta:last:${type}:${id}`);
+    if (!raw) return null;
+    const eta = JSON.parse(raw) as EtaPayload;
+    return { ...eta, polyline: eta.polyline ?? null };
+  }
+
+  private async jobOf(
+    type: JobType,
+    id: string,
+  ): Promise<{ courierId: string | null; status: string } | null> {
+    const select = { courierId: true, status: true } as const;
+    return type === 'FOOD'
+      ? this.prisma.order.findUnique({ where: { id }, select })
+      : this.prisma.parcel.findUnique({ where: { id }, select });
   }
 }

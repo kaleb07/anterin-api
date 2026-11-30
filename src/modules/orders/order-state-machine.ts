@@ -82,6 +82,14 @@ export const CANCELLED_STATUSES: readonly OrderStatus[] = [
   'CANCELLED_BY_ADMIN',
 ];
 
+/** Kurir sedang menjemput/membawa pesanan: lokasi & ETA disiarkan, kurir dianggap sibuk untuk dispatch. */
+export const COURIER_ACTIVE_STATUSES: readonly OrderStatus[] = [
+  'ACCEPTED',
+  'COOKING',
+  'READY',
+  'PICKED_UP',
+];
+
 /** Kurir bisa ditugaskan sejak diterima warung sampai siap diambil (dispatch Fase 8 mulai saat COOKING). */
 export const COURIER_ASSIGNABLE: readonly OrderStatus[] = ['ACCEPTED', 'COOKING', 'READY'];
 
