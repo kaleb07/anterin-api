@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Query,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import {
@@ -23,6 +24,7 @@ import type { Paginated } from '@/common/dto/pagination.dto';
 import { IdempotencyInterceptor } from '@/common/interceptors/idempotency.interceptor';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
+import { PartnerActiveGuard } from '@/modules/partners/access/partner-active.guard';
 import {
   CancelParcelDto,
   CourierParcelResponse,
@@ -126,6 +128,8 @@ export class CustomerParcelsController {
 @ApiTags('kirim barang (kurir)')
 @ApiBearerAuth('access-token')
 @Roles('COURIER')
+// Operasional mitra: 403 PARTNER_NOT_APPROVED sampai pendaftaran disetujui admin.
+@UseGuards(PartnerActiveGuard)
 @Controller('courier/parcels')
 export class CourierParcelsController {
   constructor(

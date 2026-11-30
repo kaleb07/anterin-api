@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Query,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import {
@@ -23,6 +24,7 @@ import type { Paginated } from '@/common/dto/pagination.dto';
 import { IdempotencyInterceptor } from '@/common/interceptors/idempotency.interceptor';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
+import { PartnerActiveGuard } from '@/modules/partners/access/partner-active.guard';
 import {
   AcceptOrderDto,
   CancelOrderDto,
@@ -108,6 +110,8 @@ export class CustomerOrdersController {
 @ApiTags('pesanan (warung)')
 @ApiBearerAuth('access-token')
 @Roles('MERCHANT')
+// Operasional mitra: 403 PARTNER_NOT_APPROVED sampai pendaftaran disetujui admin.
+@UseGuards(PartnerActiveGuard)
 @Controller('merchant/orders')
 export class MerchantOrdersController {
   constructor(
@@ -237,6 +241,8 @@ export class MerchantOrdersController {
 @ApiTags('pesanan (kurir)')
 @ApiBearerAuth('access-token')
 @Roles('COURIER')
+// Operasional mitra: 403 PARTNER_NOT_APPROVED sampai pendaftaran disetujui admin.
+@UseGuards(PartnerActiveGuard)
 @Controller('courier/orders')
 export class CourierOrdersController {
   constructor(

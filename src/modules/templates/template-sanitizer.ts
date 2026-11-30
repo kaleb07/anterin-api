@@ -119,6 +119,7 @@ export const SAMPLE_VARS: Record<string, string> = {
   expiresInMinutes: '10',
   newEmailMasked: 's***@email.com',
   partnerLabel: 'Warung',
+  missing: '• Foto KTP\n• Rekening pencairan',
   fixes: '• Foto KTP buram\n• Nomor rekening tidak sesuai',
   amount: 'Rp100.123',
   reason: 'Bukti transfer tidak terbaca.',

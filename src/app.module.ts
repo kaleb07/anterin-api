@@ -44,6 +44,7 @@ import { ReviewsModule } from '@/modules/reviews/reviews.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
 import { TrackingModule } from '@/modules/tracking/tracking.module';
 import { ParcelsModule } from '@/modules/parcels/parcels.module';
+import { PartnerAccessModule } from '@/modules/partners/access/partner-access.module';
 import { PartnersModule } from '@/modules/partners/partners.module';
 import { PricingModule } from '@/modules/pricing/pricing.module';
 import { PromosModule } from '@/modules/promos/promos.module';
@@ -100,6 +101,7 @@ import { HealthModule } from '@/health/health.module';
     ServiceAreasModule,
     ShopsModule,
     CouriersModule,
+    PartnerAccessModule,
     PartnersModule,
     PromosModule,
     PricingModule,

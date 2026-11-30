@@ -342,15 +342,18 @@ model PartnerApplication {
   reviewedAt   DateTime?         @map("reviewed_at")
   reviewedById String?           @map("reviewed_by_id")
 
-  vehicleType  VehicleType? @map("vehicle_type")
-  vehicleBrand String?      @map("vehicle_brand")
-  vehicleYear  Int?         @map("vehicle_year")
+  vehicleType        VehicleType? @map("vehicle_type")
+  vehicleBrand       String?      @map("vehicle_brand")
+  vehicleYear        Int?         @map("vehicle_year")
   /// Nomor polisi huruf besar, mis. "D 1234 ABC".
-  vehiclePlate String?      @map("vehicle_plate")
-  vehicleColor String?      @map("vehicle_color")
+  vehiclePlate       String?      @map("vehicle_plate")
+  vehicleColor       String?      @map("vehicle_color")
   /// Rating kurir (Fase 9). Rata-rata = ratingSum / ratingCount.
-  ratingSum    Int          @default(0) @map("rating_sum")
-  ratingCount  Int          @default(0) @map("rating_count")
+  ratingSum          Int          @default(0) @map("rating_sum")
+  ratingCount        Int          @default(0) @map("rating_count")
+  /// Pengingat "lengkapi pendaftaran" untuk akun terverifikasi yang masih DRAFT (hari ke-2 & ke-7).
+  draftReminderCount Int          @default(0) @map("draft_reminder_count")
+  draftRemindedAt    DateTime?    @map("draft_reminded_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

@@ -77,7 +77,7 @@ export class AccountService {
           newEmailMasked: maskEmail(target),
         },
       );
-      return UserResponse.from(updated);
+      return this.users.toResponse(updated);
     } catch (err) {
       if (isPrismaKnownError(err) && err.code === 'P2002') throw this.emailTaken();
       throw err;

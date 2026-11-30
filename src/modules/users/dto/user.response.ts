@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { UserRole, UserStatus } from '@/infrastructure/prisma/generated/enums';
+import { ApplicationStatus, UserRole, UserStatus } from '@/infrastructure/prisma/generated/enums';
 import type { User } from '@/infrastructure/prisma/generated/client';
 
 /** Representasi publik user — tanpa hash sandi / field internal. */
@@ -12,8 +12,15 @@ export class UserResponse {
   @ApiProperty({ example: '+6281234567890', nullable: true, type: String }) phone!: string | null;
   @ApiProperty() emailVerified!: boolean;
   @ApiProperty() createdAt!: Date;
+  @ApiProperty({
+    enum: ApplicationStatus,
+    nullable: true,
+    description:
+      'Merchant/kurir: status pendaftaran mitra untuk redirect FE (DRAFT → lengkapi data, REVIEW/NEEDS_FIX → status pendaftaran, ACTIVE → beranda). null untuk pelanggan/admin.',
+  })
+  applicationStatus!: ApplicationStatus | null;
 
-  static from(u: User): UserResponse {
+  static from(u: User, applicationStatus: ApplicationStatus | null = null): UserResponse {
     return {
       id: u.id,
       role: u.role,
@@ -23,6 +30,7 @@ export class UserResponse {
       phone: u.phone,
       emailVerified: u.emailVerifiedAt !== null,
       createdAt: u.createdAt,
+      applicationStatus,
     };
   }
 }

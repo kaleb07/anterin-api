@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Prisma, User } from '@/infrastructure/prisma/generated/client';
 import type { UpdateMeDto } from './dto/update-me.dto';
+import { UserResponse } from './dto/user.response';
 import { UsersRepository } from './users.repository';
 
 @Injectable()
@@ -10,6 +11,16 @@ export class UsersService {
     private readonly users: UsersRepository,
     private readonly prisma: PrismaService,
   ) {}
+
+  /** Profil publik + status pendaftaran mitra (merchant/kurir) untuk redirect FE. */
+  async toResponse(user: User): Promise<UserResponse> {
+    if (user.role !== 'MERCHANT' && user.role !== 'COURIER') return UserResponse.from(user);
+    const app = await this.prisma.partnerApplication.findUnique({
+      where: { userId: user.id },
+      select: { status: true },
+    });
+    return UserResponse.from(user, app?.status ?? null);
+  }
 
   // ── Akses data user untuk modul lain (auth, dsb.) — repository tidak diekspor. ──
   findById(id: string, tx?: Prisma.TransactionClient): Promise<User | null> {

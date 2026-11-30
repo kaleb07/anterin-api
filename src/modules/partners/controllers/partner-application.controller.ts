@@ -14,6 +14,7 @@ import { CurrentUser, Roles } from '@/common/decorators';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { CreateBankAccountDto } from '@/modules/bank-accounts/bank-accounts.dto';
+import { WorkAreasDto } from '@/modules/couriers/work-areas.dto';
 import { UpsertShopDto } from '@/modules/shops/dto/shop.dto';
 import { AttachAssetDto } from '@/modules/uploads/uploads.dto';
 import {
@@ -29,8 +30,12 @@ import { PartnerApplicationsService } from '../partner-applications.service';
 import { PartnerReviewService } from '../partner-review.service';
 import type { Paginated } from '@/common/dto/pagination.dto';
 
-/** Mitra yang sudah login: status pendaftaran (M14/M15/K10/K11) & perbaikan data. */
-@ApiTags('mitra / status pendaftaran')
+/**
+ * Mitra yang sudah login: "Lengkapi data" selama DRAFT (semua item bisa diisi, tiap langkah
+ * tersimpan sendiri) → "Kirim untuk ditinjau"; status pendaftaran (M14/M15/K10/K11) & perbaikan
+ * item yang ditandai admin (NEEDS_FIX). Unggah dokumen: POST /uploads/signature (PARTNER_DOCUMENT).
+ */
+@ApiTags('mitra / pendaftaran')
 @ApiBearerAuth('access-token')
 @Roles('MERCHANT', 'COURIER')
 @Controller('partners/me/application')
@@ -38,14 +43,16 @@ export class PartnerApplicationController {
   constructor(private readonly applications: PartnerApplicationsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Status pendaftaran + linimasa + item yang perlu diperbaiki' })
+  @ApiOperation({
+    summary: 'Status pendaftaran + item/checklist (`missing`) + item yang perlu diperbaiki',
+  })
   @ApiOkResponse({ type: PartnerApplicationResponse })
   get(@CurrentUser() u: AuthUser): Promise<PartnerApplicationResponse> {
     return this.applications.get(u.id);
   }
 
   @Put('shop')
-  @ApiOperation({ summary: '"Perbaiki titik" / data warung (hanya bila ditandai)' })
+  @ApiOperation({ summary: 'Data warung & titik lokasi (DRAFT, atau bila ditandai perbaikan)' })
   @ApiOkResponse({ type: PartnerApplicationResponse })
   shop(
     @CurrentUser() u: AuthUser,
@@ -55,7 +62,7 @@ export class PartnerApplicationController {
   }
 
   @Put('vehicle')
-  @ApiOperation({ summary: 'Perbaiki data kendaraan (hanya bila ditandai)' })
+  @ApiOperation({ summary: 'Data kendaraan kurir (DRAFT, atau bila ditandai perbaikan)' })
   @ApiOkResponse({ type: PartnerApplicationResponse })
   vehicle(
     @CurrentUser() u: AuthUser,
@@ -64,9 +71,23 @@ export class PartnerApplicationController {
     return this.applications.saveVehicle(u.id, dto);
   }
 
+  @Put('work-areas')
+  @ApiOperation({
+    summary: 'Wilayah kerja kurir (10b): 1 utama + maks 2 tambahan',
+    description: 'Sama dengan PUT /courier/work-areas; bisa diganti kapan saja.',
+  })
+  @ApiOkResponse({ type: PartnerApplicationResponse })
+  workAreas(
+    @CurrentUser() u: AuthUser,
+    @Body() dto: WorkAreasDto,
+  ): Promise<PartnerApplicationResponse> {
+    return this.applications.saveWorkAreas(u.id, dto);
+  }
+
   @Put('documents/:kind')
   @ApiOperation({
-    summary: '"Unggah ulang" dokumen yang ditandai (unggah via POST /uploads/signature)',
+    summary: 'Tempel dokumen yang sudah diunggah (DRAFT, atau "Unggah ulang" bila ditandai)',
+    description: 'Unggah dulu lewat POST /uploads/signature dengan purpose PARTNER_DOCUMENT.',
   })
   @ApiOkResponse({ type: PartnerApplicationResponse })
   document(
@@ -78,13 +99,27 @@ export class PartnerApplicationController {
   }
 
   @Put('bank-account')
-  @ApiOperation({ summary: 'Ganti rekening pencairan (hanya bila ditandai)' })
+  @ApiOperation({
+    summary: 'Rekening pencairan (DRAFT, atau bila ditandai perbaikan; nama pemilik = nama akun)',
+  })
   @ApiOkResponse({ type: PartnerApplicationResponse })
   bank(
     @CurrentUser() u: AuthUser,
     @Body() dto: CreateBankAccountDto,
   ): Promise<PartnerApplicationResponse> {
     return this.applications.saveBankAccount(u.id, dto);
+  }
+
+  @Post('submit')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: '"Kirim untuk ditinjau" (DRAFT → REVIEW)',
+    description:
+      '400 APPLICATION_INCOMPLETE {missing} bila ada data/dokumen wajib yang belum diisi; 409 APPLICATION_NOT_EDITABLE bila bukan DRAFT.',
+  })
+  @ApiOkResponse({ type: PartnerApplicationResponse })
+  submit(@CurrentUser() u: AuthUser): Promise<PartnerApplicationResponse> {
+    return this.applications.submit(u.id);
   }
 
   @Post('resubmit')

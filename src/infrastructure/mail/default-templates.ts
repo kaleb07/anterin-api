@@ -81,6 +81,16 @@ export const DEFAULT_EMAIL_TEMPLATES = {
     ),
     variables: ['name', 'partnerLabel', 'fixes'],
   },
+  'partner.complete_registration': {
+    subject: 'Lengkapi pendaftaran mitra Antarin',
+    html: layout(
+      'Pendaftaranmu belum selesai',
+      `<p style="margin:0 0 12px">Hai {{name}}, akunmu sudah aktif, tetapi data {{partnerLabel}} kamu belum dikirim untuk ditinjau admin. Yang masih perlu dilengkapi:</p>
+<p style="margin:0 0 12px;white-space:pre-line;background:#F6F7F2;border-radius:12px;padding:12px">{{missing}}</p>
+<p style="margin:0">Masuk ke aplikasi, buka "Lengkapi data", lalu tekan "Kirim untuk ditinjau". Setelah disetujui, kamu bisa mulai menerima pesanan.</p>`,
+    ),
+    variables: ['name', 'partnerLabel', 'missing'],
+  },
   'wallet.topup_approved': {
     subject: 'Top up {{code}} berhasil',
     html: layout(

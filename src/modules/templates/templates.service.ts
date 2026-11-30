@@ -46,6 +46,11 @@ const EMAIL_META: Record<EmailTemplateKey, { title: string; description: string 
     title: 'Pendaftaran perlu diperbaiki',
     description: 'Daftar perbaikan dari admin untuk calon mitra.',
   },
+  'partner.complete_registration': {
+    title: 'Pengingat lengkapi pendaftaran',
+    description:
+      'Dikirim ke merchant/kurir terverifikasi yang pendaftarannya masih DRAFT (hari ke-2 & ke-7).',
+  },
   'wallet.topup_approved': {
     title: 'Top up disetujui',
     description: 'Dikirim setelah admin menyetujui top up.',

@@ -33,17 +33,9 @@ export class StartPartnerRegistrationDto extends RegisterDto {
   type!: PartnerType;
 }
 
-export class StartPartnerRegistrationResponse {
-  @ApiProperty({ description: 'Kirim sebagai header `X-Registration-Token` untuk langkah 2–4' })
-  registrationToken!: string;
-
-  @ApiProperty() expiresAt!: Date;
-  @ApiProperty() applicationId!: string;
-}
-
 const PLATE = /^[A-Z]{1,2} \d{1,4}( [A-Z]{1,3})?$/;
 
-/** Layar 10 langkah 2 – kendaraan & area. */
+/** Layar 10 – data kendaraan kurir (Lengkapi data). */
 export class VehicleDto {
   @ApiProperty({
     enum: VehicleType,

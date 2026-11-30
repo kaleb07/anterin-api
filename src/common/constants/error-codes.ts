@@ -59,8 +59,11 @@ export const ErrorCode = {
   // ── Upload, mitra & katalog (Fase 3) ──
   UPLOAD_INVALID: 'UPLOAD_INVALID',
   UPLOAD_PURPOSE_FORBIDDEN: 'UPLOAD_PURPOSE_FORBIDDEN',
-  /** 401 – token pendaftaran mitra tidak valid/kedaluwarsa. */
-  REGISTRATION_TOKEN_INVALID: 'REGISTRATION_TOKEN_INVALID',
+  /**
+   * 403 – fitur operasional mitra (online, terima pesanan, buka toko, tarik saldo) sebelum
+   * pendaftaran disetujui admin. details: { applicationStatus }
+   */
+  PARTNER_NOT_APPROVED: 'PARTNER_NOT_APPROVED',
   /** 409 – langkah pendaftaran tidak bisa diubah pada status ini. */
   APPLICATION_NOT_EDITABLE: 'APPLICATION_NOT_EDITABLE',
   /** 400 – data/dokumen wajib belum lengkap. details: { missing: string[] } */

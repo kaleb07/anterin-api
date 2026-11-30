@@ -41,7 +41,11 @@ import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { IsTrimmedString } from '@/common/validators';
 import { AreasAdminService } from './areas-admin.service';
-import { type AreaAvailability, ServiceAreasService } from './service-areas.service';
+import {
+  type AreaAvailability,
+  type AreaPolygon,
+  ServiceAreasService,
+} from './service-areas.service';
 
 export class AreaServicesResponse {
   @ApiProperty() food!: boolean;
@@ -59,6 +63,12 @@ export class ServiceAreaResponse {
   services!: AreaServicesResponse;
   @ApiProperty({ example: 31, description: 'Kurir aktif di area ini' }) courierCount!: number;
   @ApiProperty({ description: 'Badge "Butuh kurir"' }) needsCouriers!: boolean;
+  @ApiProperty({
+    type: () => GeoJsonPolygonDto,
+    nullable: true,
+    description: 'Batas area (GeoJSON Polygon, [lng, lat]); null bila belum digambar admin',
+  })
+  polygon!: AreaPolygon | null;
 }
 
 export class AreaCheckQueryDto {

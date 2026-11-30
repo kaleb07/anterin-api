@@ -17,6 +17,14 @@ export interface AreaWithStats {
   courierCount: number;
   /** Badge "Butuh kurir" (diatur admin). */
   needsCouriers: boolean;
+  /** Batas area (GeoJSON Polygon, WGS84 [lng, lat]); null bila belum digambar admin. */
+  polygon: AreaPolygon | null;
+}
+
+/** GeoJSON Polygon publik – dipakai peta wilayah kerja (10b/K14) & 01d. */
+export interface AreaPolygon {
+  type: 'Polygon';
+  coordinates: number[][][];
 }
 
 export type AreaReason = 'OUTSIDE' | 'INACTIVE' | 'SERVICE_UNAVAILABLE' | 'CLOSED';
@@ -183,7 +191,11 @@ export class ServiceAreasService {
 
   /** Layar 01d & 10b/K14: area aktif + layanan + jumlah kurir + "Butuh kurir". */
   async listActiveWithStats(): Promise<AreaWithStats[]> {
-    const [areas, counts] = await Promise.all([this.listActive(), this.courierCounts()]);
+    const [areas, counts, polygons] = await Promise.all([
+      this.listActive(),
+      this.courierCounts(),
+      this.activePolygons(),
+    ]);
     return areas.map((a) => ({
       id: a.id,
       name: a.name,
@@ -191,7 +203,17 @@ export class ServiceAreasService {
       services: { food: a.servesFood, parcel: a.servesParcel },
       courierCount: counts.get(a.id) ?? 0,
       needsCouriers: a.needsCouriers,
+      polygon: polygons.get(a.id) ?? null,
     }));
+  }
+
+  /** GeoJSON batas area aktif (6 desimal ≈ 0,1 m – cukup untuk peta, payload kecil). */
+  async activePolygons(): Promise<Map<string, AreaPolygon>> {
+    const rows = await this.prisma.$queryRaw<{ id: string; geojson: string }[]>`
+      SELECT id, ST_AsGeoJSON(polygon, 6) AS geojson
+      FROM service_areas
+      WHERE active AND polygon IS NOT NULL`;
+    return new Map(rows.map((r) => [r.id, JSON.parse(r.geojson) as AreaPolygon]));
   }
 
   async courierCounts(): Promise<Map<string, number>> {

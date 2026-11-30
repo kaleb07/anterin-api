@@ -55,28 +55,81 @@ export interface RegisteredPartner {
   token: string;
 }
 
-/** Daftar merchant lewat API sampai login (status REVIEW). */
-export async function registerMerchant(
+/**
+ * Daftar mitra = akun saja (alur 2026-11-30): POST /partners/registrations → OTP →
+ * POST /auth/otp/verify → langsung masuk dengan `applicationStatus` DRAFT.
+ */
+export async function registerPartnerAccount(
   ctx: Ctx,
-  opts: { name?: string; location?: { lat: number; lng: number }; categorySlugs?: string[] } = {},
+  type: 'MERCHANT' | 'COURIER',
+  opts: { name?: string; phone?: string; email?: string } = {},
 ): Promise<RegisteredPartner> {
-  const email = uniqueEmail('merchant');
-  const start = await http(ctx)
+  const email = opts.email ?? uniqueEmail(type === 'MERCHANT' ? 'merchant' : 'kurir');
+  await http(ctx)
     .post('/api/v1/partners/registrations')
     .send({
-      type: 'MERCHANT',
-      name: 'Pemilik Uji',
+      type,
+      name: opts.name ?? (type === 'MERCHANT' ? 'Pemilik Uji' : 'Andi Pratama'),
       email,
-      phone: phone(),
+      phone: opts.phone ?? phone(),
       password: TEST_PASSWORD,
       acceptTerms: true,
     })
     .expect(201);
-  const reg = { 'X-Registration-Token': start.body.registrationToken as string };
+  const code = await ctx.mail.otpFor(email, 'auth.verify_email');
+  const verified = await http(ctx)
+    .post('/api/v1/auth/otp/verify')
+    .send({ email, code })
+    .expect(200);
+  const token = `Bearer ${verified.body.accessToken as string}`;
+  const app = await http(ctx)
+    .get('/api/v1/partners/me/application')
+    .set('Authorization', token)
+    .expect(200);
+  return {
+    email,
+    userId: verified.body.user.id as string,
+    applicationId: app.body.id as string,
+    token,
+  };
+}
+
+/** Signature unggah dokumen mitra untuk akun yang sudah masuk. */
+export const partnerDocSign = (ctx: Ctx, token: string) => () =>
+  http(ctx)
+    .post('/api/v1/uploads/signature')
+    .set('Authorization', token)
+    .send({ purpose: 'PARTNER_DOCUMENT' });
+
+/** Tempel dokumen pendaftaran (unggah palsu + PUT documents/:kind). */
+export async function attachPartnerDocs(
+  ctx: Ctx,
+  token: string,
+  kinds: string[],
+): Promise<Record<string, string>> {
+  const ids: Record<string, string> = {};
+  for (const kind of kinds) {
+    ids[kind] = await fakeUpload(ctx, partnerDocSign(ctx, token));
+    await http(ctx)
+      .put(`/api/v1/partners/me/application/documents/${kind}`)
+      .set('Authorization', token)
+      .send({ publicId: ids[kind] })
+      .expect(200);
+  }
+  return ids;
+}
+
+/** Daftar merchant lewat API: akun → lengkapi data → kirim untuk ditinjau (status REVIEW). */
+export async function registerMerchant(
+  ctx: Ctx,
+  opts: { name?: string; location?: { lat: number; lng: number }; categorySlugs?: string[] } = {},
+): Promise<RegisteredPartner> {
+  const account = await registerPartnerAccount(ctx, 'MERCHANT');
+  const auth = { Authorization: account.token };
 
   await http(ctx)
-    .put('/api/v1/partners/registrations/current/shop')
-    .set(reg)
+    .put('/api/v1/partners/me/application/shop')
+    .set(auth)
     .send({
       name: opts.name ?? 'Warung Uji',
       categorySlugs: opts.categorySlugs ?? ['mie-bakso'],
@@ -85,35 +138,14 @@ export async function registerMerchant(
       hours: ALL_DAY,
     })
     .expect(200);
-
-  for (const kind of ['KTP', 'SHOP_PHOTO']) {
-    const publicId = await fakeUpload(ctx, () =>
-      http(ctx).post('/api/v1/partners/registrations/current/uploads/signature').set(reg),
-    );
-    await http(ctx)
-      .put(`/api/v1/partners/registrations/current/documents/${kind}`)
-      .set(reg)
-      .send({ publicId })
-      .expect(200);
-  }
+  await attachPartnerDocs(ctx, account.token, ['KTP', 'SHOP_PHOTO']);
   await http(ctx)
-    .put('/api/v1/partners/registrations/current/bank-account')
-    .set(reg)
+    .put('/api/v1/partners/me/application/bank-account')
+    .set(auth)
     .send({ bank: 'BRI', accountNumber: '0021014521' })
     .expect(200);
-  await http(ctx).post('/api/v1/partners/registrations/current/submit').set(reg).expect(202);
-
-  const code = await ctx.mail.otpFor(email, 'auth.verify_email');
-  const verified = await http(ctx)
-    .post('/api/v1/auth/otp/verify')
-    .send({ email, code })
-    .expect(200);
-  return {
-    email,
-    userId: verified.body.user.id as string,
-    applicationId: start.body.applicationId as string,
-    token: `Bearer ${verified.body.accessToken as string}`,
-  };
+  await http(ctx).post('/api/v1/partners/me/application/submit').set(auth).expect(200);
+  return account;
 }
 
 export async function createAdmin(ctx: Ctx): Promise<string> {
@@ -157,24 +189,16 @@ export async function activeCourier(
   adminToken: string,
   opts: { name?: string } = {},
 ): Promise<RegisteredPartner & { phone: string }> {
-  const email = uniqueEmail('kurir');
   const courierPhone = phone();
-  const start = await http(ctx)
-    .post('/api/v1/partners/registrations')
-    .send({
-      type: 'COURIER',
-      name: opts.name ?? 'Andi Pratama',
-      email,
-      phone: courierPhone,
-      password: TEST_PASSWORD,
-      acceptTerms: true,
-    })
-    .expect(201);
-  const reg = { 'X-Registration-Token': start.body.registrationToken as string };
+  const account = await registerPartnerAccount(ctx, 'COURIER', {
+    name: opts.name,
+    phone: courierPhone,
+  });
+  const auth = { Authorization: account.token };
   const plateNo = String(1000 + Math.floor(Math.random() * 8999));
   await http(ctx)
-    .put('/api/v1/partners/registrations/current/vehicle')
-    .set(reg)
+    .put('/api/v1/partners/me/application/vehicle')
+    .set(auth)
     .send({
       vehicleType: 'MOTOR',
       brand: 'Honda Beat',
@@ -188,39 +212,19 @@ export async function activeCourier(
     name: string;
   }[];
   await http(ctx)
-    .put('/api/v1/partners/registrations/current/work-areas')
-    .set(reg)
+    .put('/api/v1/partners/me/application/work-areas')
+    .set(auth)
     .send({ primaryAreaId: areas.find((a) => a.name === 'Coblong')!.id, additionalAreaIds: [] })
     .expect(200);
-  for (const kind of ['KTP', 'SIM_C', 'STNK', 'SELFIE_KTP']) {
-    const publicId = await fakeUpload(ctx, () =>
-      http(ctx).post('/api/v1/partners/registrations/current/uploads/signature').set(reg),
-    );
-    await http(ctx)
-      .put(`/api/v1/partners/registrations/current/documents/${kind}`)
-      .set(reg)
-      .send({ publicId })
-      .expect(200);
-  }
+  await attachPartnerDocs(ctx, account.token, ['KTP', 'SIM_C', 'STNK', 'SELFIE_KTP']);
   await http(ctx)
-    .put('/api/v1/partners/registrations/current/bank-account')
-    .set(reg)
+    .put('/api/v1/partners/me/application/bank-account')
+    .set(auth)
     .send({ bank: 'GOPAY', accountNumber: courierPhone })
     .expect(200);
-  await http(ctx).post('/api/v1/partners/registrations/current/submit').set(reg).expect(202);
-  const code = await ctx.mail.otpFor(email, 'auth.verify_email');
-  const verified = await http(ctx)
-    .post('/api/v1/auth/otp/verify')
-    .send({ email, code })
-    .expect(200);
-  await approve(ctx, adminToken, start.body.applicationId as string);
-  return {
-    email,
-    phone: courierPhone,
-    userId: verified.body.user.id as string,
-    applicationId: start.body.applicationId as string,
-    token: `Bearer ${verified.body.accessToken as string}`,
-  };
+  await http(ctx).post('/api/v1/partners/me/application/submit').set(auth).expect(200);
+  await approve(ctx, adminToken, account.applicationId);
+  return { ...account, phone: courierPhone };
 }
 
 /** Merchant aktif (sudah disetujui) dan siap dipakai test katalog. */

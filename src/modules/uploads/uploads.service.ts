@@ -55,19 +55,13 @@ export class UploadsService implements OnModuleInit {
     );
   }
 
-  /**
-   * @param registration true untuk pendaftar mitra (token pendaftaran) — hanya PARTNER_DOCUMENT.
-   */
+  /** PARTNER_DOCUMENT: merchant/kurir yang sudah masuk, termasuk yang pendaftarannya masih DRAFT. */
   async createSignature(
     owner: { id: string; role: UserRole },
     purpose: UploadPurpose,
-    opts: { registration?: boolean } = {},
   ): Promise<UploadSignatureResponse> {
     const rule = PURPOSE_RULES[purpose];
-    const allowed = opts.registration
-      ? purpose === 'PARTNER_DOCUMENT'
-      : rule.roles.includes(owner.role);
-    if (!allowed) {
+    if (!rule.roles.includes(owner.role)) {
       throw new AppException(
         ErrorCode.UPLOAD_PURPOSE_FORBIDDEN,
         'Kamu tidak bisa mengunggah berkas untuk keperluan ini.',

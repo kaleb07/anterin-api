@@ -22,6 +22,7 @@ import { ErrorCode } from '@/common/constants/error-codes';
 import { CurrentUser, Roles } from '@/common/decorators';
 import { AppException } from '@/common/exceptions/app.exception';
 import type { AuthUser } from '@/common/types/auth-user';
+import { PartnerAccessService } from '@/modules/partners/access/partner-access.service';
 import { CourierPresenceService } from './courier-presence.service';
 import { TrackingService } from './tracking.service';
 
@@ -90,6 +91,7 @@ export class CourierStatusController {
   constructor(
     private readonly presence: CourierPresenceService,
     private readonly tracking: TrackingService,
+    private readonly partnerAccess: PartnerAccessService,
   ) {}
 
   @Get('status')
@@ -109,7 +111,7 @@ export class CourierStatusController {
   @ApiOperation({
     summary: 'Online/offline (K01) — online masuk Redis GEO + heartbeat 30 dtk',
     description:
-      'Kirim lokasi berkala lewat socket `location:update` (atau POST /courier/location) agar tetap tersedia.',
+      'Kirim lokasi berkala lewat socket `location:update` (atau POST /courier/location) agar tetap tersedia. Online: 403 PARTNER_NOT_APPROVED sebelum pendaftaran disetujui admin (offline selalu boleh).',
   })
   @ApiOkResponse({ type: CourierStatusResponse })
   async setStatus(
@@ -120,6 +122,7 @@ export class CourierStatusController {
       await this.presence.goOffline(u.id);
       return { online: false, insideWorkArea: null, workAreas: [] };
     }
+    await this.partnerAccess.assertActive(u);
     const now = Date.now();
     await this.presence.goOnline(u.id, {
       lat: dto.location.lat,

@@ -16,13 +16,13 @@ export class MeController {
   @ApiOperation({ summary: 'Profil user yang sedang login (layar 12)' })
   @ApiOkResponse({ type: UserResponse })
   async me(@CurrentUser() user: AuthUser): Promise<UserResponse> {
-    return UserResponse.from(await this.users.getActive(user.id));
+    return this.users.toResponse(await this.users.getActive(user.id));
   }
 
   @Patch()
   @ApiOperation({ summary: 'Ubah nama / nomor HP (layar 12b). Email lewat /me/email-change.' })
   @ApiOkResponse({ type: UserResponse })
   async update(@CurrentUser() user: AuthUser, @Body() dto: UpdateMeDto): Promise<UserResponse> {
-    return UserResponse.from(await this.users.updateProfile(user.id, dto));
+    return this.users.toResponse(await this.users.updateProfile(user.id, dto));
   }
 }

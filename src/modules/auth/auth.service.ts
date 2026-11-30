@@ -9,7 +9,7 @@ import { authConfig, type AuthConfig } from '@/config/auth.config';
 import { isPrismaKnownError } from '@/common/filters/prisma-error.mapper';
 import { MailService } from '@/infrastructure/mail/mail.service';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
-import type { User } from '@/infrastructure/prisma/generated/client';
+import type { Prisma, User } from '@/infrastructure/prisma/generated/client';
 import { OtpPurpose } from '@/infrastructure/prisma/generated/enums';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
 import { UserResponse } from '@/modules/users/dto/user.response';
@@ -46,8 +46,19 @@ export class AuthService {
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
   ) {}
 
-  /** Daftar pelanggan → status UNVERIFIED + OTP verifikasi ke email. */
-  async register(dto: RegisterDto): Promise<OtpSentResponse> {
+  /**
+   * Daftar akun → status UNVERIFIED + OTP verifikasi ke email. Dipakai pelanggan (`POST
+   * /auth/register`) dan mitra (`POST /partners/registrations`, `role` MERCHANT/COURIER dengan
+   * `onCreated` membuat `PartnerApplication` DRAFT di transaksi yang sama). Data mitra dilengkapi
+   * setelah masuk.
+   */
+  async register(
+    dto: RegisterDto,
+    opts: {
+      role?: 'CUSTOMER' | 'MERCHANT' | 'COURIER';
+      onCreated?: (user: User, tx: Prisma.TransactionClient) => Promise<unknown>;
+    } = {},
+  ): Promise<OtpSentResponse> {
     if (await this.users.emailExists(dto.email)) throw this.emailTaken();
     await this.otp.assertCanSend(OtpPurpose.VERIFY_EMAIL, dto.email);
 
@@ -57,9 +68,16 @@ export class AuthService {
     try {
       ({ user, code } = await this.prisma.$transaction(async (tx) => {
         const created = await this.users.create(
-          { role: 'CUSTOMER', name: dto.name, email: dto.email, phone: dto.phone, passwordHash },
+          {
+            role: opts.role ?? 'CUSTOMER',
+            name: dto.name,
+            email: dto.email,
+            phone: dto.phone,
+            passwordHash,
+          },
           tx,
         );
+        await opts.onCreated?.(created, tx);
         return {
           user: created,
           code: await this.otp.issue(created.id, OtpPurpose.VERIFY_EMAIL, created.email, tx),
@@ -69,17 +87,6 @@ export class AuthService {
       if (isPrismaKnownError(err) && err.code === 'P2002') throw this.emailTaken();
       throw err;
     }
-    await this.sendOtpMail('auth.verify_email', user, user.email, code);
-    return this.otpSent(user.email);
-  }
-
-  /**
-   * Kirim OTP verifikasi email untuk akun UNVERIFIED (dipakai pendaftaran mitra saat tombol
-   * "Daftar & kirim kode"). Cooldown & kuota sama dengan pelanggan.
-   */
-  async sendVerificationOtp(user: User): Promise<OtpSentResponse> {
-    await this.otp.assertCanSend(OtpPurpose.VERIFY_EMAIL, user.email);
-    const code = await this.otp.issue(user.id, OtpPurpose.VERIFY_EMAIL, user.email);
     await this.sendOtpMail('auth.verify_email', user, user.email, code);
     return this.otpSent(user.email);
   }
@@ -225,7 +232,7 @@ export class AuthService {
       );
     }
     const { user, ...tokens } = await this.tokens.rotate(refreshToken, meta);
-    return { ...tokens, user: UserResponse.from(user) };
+    return { ...tokens, user: await this.users.toResponse(user) };
   }
 
   /** Keluar dari perangkat ini. Idempoten. */
@@ -239,7 +246,10 @@ export class AuthService {
   }
 
   private async startSession(user: User, meta: SessionMeta): Promise<SessionResult> {
-    return { ...(await this.tokens.createSession(user, meta)), user: UserResponse.from(user) };
+    return {
+      ...(await this.tokens.createSession(user, meta)),
+      user: await this.users.toResponse(user),
+    };
   }
 
   private async sendOtpMail(

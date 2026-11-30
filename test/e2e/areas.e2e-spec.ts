@@ -167,6 +167,12 @@ describe('Area layanan configurable (e2e)', () => {
       );
       const pub = await http().get('/api/v1/areas').expect(200);
       expect((pub.body as { name: string }[]).map((x) => x.name)).toContain(areaA.name);
+      // Publik ikut mengirim batas area (GeoJSON) untuk peta wilayah kerja 10b/K14.
+      const pubA = (
+        pub.body as { name: string; polygon: { type: string; coordinates: number[][][] } | null }[]
+      ).find((x) => x.name === areaA.name);
+      expect(pubA?.polygon?.type).toBe('Polygon');
+      expect(pubA?.polygon?.coordinates[0]?.length).toBeGreaterThanOrEqual(4);
 
       // Tanpa pesanan → bisa dihapus
       await http()

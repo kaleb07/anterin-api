@@ -3,10 +3,17 @@ import type { OnModuleInit } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { QueueName } from '@/infrastructure/queue/queue.constants';
-import { PartnerApplicationsService } from './partner-applications.service';
-import { REGISTRATION_TTL_SEC } from './registration-token.service';
+import {
+  PartnerApplicationsService,
+  UNVERIFIED_DRAFT_TTL_MS,
+} from './partner-applications.service';
 
-/** Hapus draft pendaftaran mitra yang ditinggal > 24 jam (akun + berkas), setiap jam. */
+/**
+ * - `purge-drafts` (tiap jam): akun mitra yang tidak memverifikasi email > 24 jam dihapus (akun +
+ *   berkas).
+ * - `remind-drafts` (tiap hari 09:00 WIB): email pengingat untuk mitra terverifikasi yang
+ *   pendaftarannya masih DRAFT — tidak dihapus otomatis.
+ */
 @Processor(QueueName.PARTNERS)
 export class PartnersProcessor extends WorkerHost implements OnModuleInit {
   constructor(
@@ -23,13 +30,22 @@ export class PartnersProcessor extends WorkerHost implements OnModuleInit {
       { pattern: '15 * * * *' },
       { name: 'purge-drafts' },
     );
+    await this.queue.upsertJobScheduler(
+      'remind-drafts',
+      { pattern: '0 9 * * *', tz: 'Asia/Jakarta' },
+      { name: 'remind-drafts' },
+    );
   }
 
   async process(job: Job): Promise<void> {
-    if (job.name !== 'purge-drafts') return;
-    const removed = await this.applications.purgeAbandonedDrafts(
-      new Date(Date.now() - REGISTRATION_TTL_SEC * 1000),
-    );
-    if (removed) this.logger.info({ removed }, 'Draft pendaftaran mitra dihapus');
+    if (job.name === 'purge-drafts') {
+      const removed = await this.applications.purgeAbandonedDrafts(
+        new Date(Date.now() - UNVERIFIED_DRAFT_TTL_MS),
+      );
+      if (removed) this.logger.info({ removed }, 'Akun mitra yang tidak diverifikasi dihapus');
+    } else if (job.name === 'remind-drafts') {
+      const sent = await this.applications.remindStaleDrafts();
+      if (sent) this.logger.info({ sent }, 'Pengingat lengkapi pendaftaran mitra dikirim');
+    }
   }
 }

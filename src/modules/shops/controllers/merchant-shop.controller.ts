@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Put,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -22,6 +23,7 @@ import { CurrentUser, Roles } from '@/common/decorators';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { AttachAssetDto } from '@/modules/uploads/uploads.dto';
+import { PartnerActiveGuard } from '@/modules/partners/access/partner-active.guard';
 import {
   CreateMenuCategoryDto,
   CreateMenuItemDto,
@@ -72,7 +74,11 @@ export class MerchantShopController {
   }
 
   @Patch('shop/status')
-  @ApiOperation({ summary: 'Tombol Buka / Tutup / Istirahat' })
+  @UseGuards(PartnerActiveGuard)
+  @ApiOperation({
+    summary: 'Tombol Buka / Tutup / Istirahat',
+    description: '403 PARTNER_NOT_APPROVED sebelum pendaftaran disetujui admin.',
+  })
   @ApiOkResponse({ type: MerchantShopResponse })
   setStatus(
     @CurrentUser() u: AuthUser,

@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Param, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiNoContentResponse,
@@ -9,12 +9,15 @@ import {
 import { CurrentUser, Roles } from '@/common/decorators';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
+import { PartnerActiveGuard } from '@/modules/partners/access/partner-active.guard';
 import { AcceptOfferResponse, OfferResponse } from './dispatch.dto';
 import { DispatchService } from './dispatch.service';
 
 @ApiTags('kurir / tawaran order')
 @ApiBearerAuth('access-token')
 @Roles('COURIER')
+// Operasional mitra: 403 PARTNER_NOT_APPROVED sampai pendaftaran disetujui admin.
+@UseGuards(PartnerActiveGuard)
 @Controller('courier/offers')
 export class CourierOffersController {
   constructor(private readonly dispatch: DispatchService) {}

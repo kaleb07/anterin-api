@@ -73,7 +73,7 @@ tidak valid (hanya nama variabel yang dilaporkan, tidak pernah nilainya).
 | `GOOGLE_MAPS_SERVER_KEY`                                        | opsional (key dev)                | wajib (key production)              |
 | `CLOUDINARY_*` · `CLOUDINARY_FOLDER_ENV`                        | opsional · `dev`                  | wajib · `prod`                      |
 | `BREVO_API_KEY` · `BREVO_SENDER_EMAIL` · `BREVO_WEBHOOK_SECRET` | opsional (+ `MAIL_DEV_ALLOWLIST`) | wajib                               |
-| `CORS_ORIGINS` · `APP_WEB_URL`                                  | `http://localhost:3001`           | domain FE production                |
+| `CORS_ORIGINS` · `APP_WEB_URL`                                  | `http://localhost:3000`           | domain FE production                |
 | `TRUST_PROXY`                                                   | `0`                               | `1` (di belakang proxy Render)      |
 | `REFRESH_COOKIE_SAMESITE`                                       | `lax`                             | `none` (FE localhost → API Render)  |
 | `SWAGGER_ENABLED`                                               | default aktif                     | dilarang                            |
@@ -196,6 +196,16 @@ Uji image secara lokal: `docker build -t antarin-api .` (CI juga mem-build image
   FE di situs lain (FE `localhost` memakai API Render — setelan Render saat ini). Refresh/logout menolak (403) request
   browser dari origin di luar `CORS_ORIGINS`, jadi origin FE wajib terdaftar di sana. Login, refresh & logout dari FE
   wajib memakai `credentials: 'include'` agar cookie diterima/dikirim lintas situs.
+- **Pendaftaran:** pelanggan, merchant & kurir sama-sama **daftar akun saja** → OTP → `POST /api/v1/auth/otp/verify` →
+  langsung masuk. Pelanggan: `POST /auth/register`; mitra: `POST /partners/registrations` (`type` MERCHANT/COURIER).
+  Respons login/refresh/verifikasi & `GET /me` memuat `user.applicationStatus` (mitra: `DRAFT` → onboarding "Lengkapi
+  data", `REVIEW`/`NEEDS_FIX` → status pendaftaran, `ACTIVE` → beranda; `null` untuk pelanggan/admin). Data mitra
+  diisi setelah masuk lewat `/partners/me/application` (`PUT shop|vehicle|work-areas|documents/:kind|bank-account`,
+  unggah dokumen via `POST /uploads/signature` purpose `PARTNER_DOCUMENT`), lalu `POST /partners/me/application/submit`
+  (`DRAFT → REVIEW`; kurang lengkap → `400 APPLICATION_INCOMPLETE {missing}`). Sebelum `ACTIVE`, fitur operasional
+  (kurir online & order, buka/tutup toko, pesanan warung, tarik saldo) → `403 PARTNER_NOT_APPROVED
+{applicationStatus}`. Akun mitra yang tidak memverifikasi email dihapus setelah 24 jam; yang sudah terverifikasi
+  tetapi masih `DRAFT` mendapat email pengingat (hari ke-2 & ke-7), tidak dihapus.
 - **Harga & ongkir:** `POST /api/v1/pricing/quote` menghitung harga spesial, satu promo per pesanan, ongkir, dan total
   (integer rupiah). Ongkir makanan default Rp5.000 untuk 1 km pertama + Rp1.000/km (tabel `settings`). Tanpa
   `GOOGLE_MAPS_SERVER_KEY` (dev/test) jarak rute diestimasi dan ditandai `delivery.estimated: true`.

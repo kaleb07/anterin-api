@@ -4,6 +4,7 @@ import { createValidationPipe } from '@/common/pipes/validation.pipe';
 import type { MailService } from '@/infrastructure/mail/mail.service';
 import type { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { User } from '@/infrastructure/prisma/generated/client';
+import { UserResponse } from '@/modules/users/dto/user.response';
 import type { UsersService } from '@/modules/users/users.service';
 import { AuthService } from '../auth.service';
 import { RegisterDto } from '../dto/auth.dto';
@@ -45,6 +46,7 @@ function setup(user: User | null) {
     update: jest
       .fn()
       .mockImplementation((_id: string, d: Partial<User>) => Promise.resolve({ ...user!, ...d })),
+    toResponse: jest.fn((u: User) => Promise.resolve(UserResponse.from(u))),
   };
   const passwords = {
     verify: jest.fn((hash: string, pw: string) => Promise.resolve(hash === `HASH(${pw})`)),

@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
-import { isPrismaKnownError } from '@/common/filters/prisma-error.mapper';
+import { MailService } from '@/infrastructure/mail/mail.service';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type {
   ApplicationItem,
@@ -12,7 +12,6 @@ import type {
 import type { ApplicationItemKind } from '@/infrastructure/prisma/generated/enums';
 import type { OtpSentResponse } from '@/modules/auth/dto/auth.response';
 import { AuthService } from '@/modules/auth/auth.service';
-import { PasswordService } from '@/modules/auth/password.service';
 import type { CreateBankAccountDto } from '@/modules/bank-accounts/bank-accounts.dto';
 import { BankAccountsService } from '@/modules/bank-accounts/bank-accounts.service';
 import type { WorkAreasDto } from '@/modules/couriers/work-areas.dto';
@@ -24,18 +23,30 @@ import { UsersService } from '@/modules/users/users.service';
 import type {
   PartnerApplicationResponse,
   StartPartnerRegistrationDto,
-  StartPartnerRegistrationResponse,
   VehicleDto,
 } from './dto/partner.dto';
 import { DOCUMENT_KINDS, ITEM_LABELS, PARTNER_KINDS, allowedKinds } from './partner-items';
-import { RegistrationTokenService } from './registration-token.service';
 
 type AppWithItems = PartnerApplication & {
   items: (ApplicationItem & { asset: UploadedAsset | null })[];
 };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Akun mitra yang belum verifikasi email (tidak pernah memasukkan OTP) dihapus setelah ini. */
+export const UNVERIFIED_DRAFT_TTL_MS = DAY_MS;
+
+/**
+ * Pengingat "lengkapi pendaftaran" untuk akun terverifikasi yang masih DRAFT: hari ke-2 sejak
+ * daftar, lalu sekali lagi 5 hari kemudian (≈ hari ke-7). Tidak pernah dihapus otomatis.
+ */
+export const DRAFT_REMINDERS = { firstAfterMs: 2 * DAY_MS, secondAfterMs: 5 * DAY_MS, max: 2 };
+
 /**
  * Pendaftaran mitra (09/10) & status (M14/M15/K10/K11).
+ * Alur: daftar = akun saja (OTP → verifikasi → masuk), lalu "Lengkapi data" setelah masuk dan
+ * "Kirim untuk ditinjau" (DRAFT → REVIEW). Fitur operasional terkunci sampai ACTIVE
+ * (`PartnerActiveGuard`).
  * Aturan edit: DRAFT → semua item; NEEDS_FIX → hanya item yang ditandai admin (lalu kembali
  * PENDING); REVIEW/ACTIVE → terkunci.
  */
@@ -44,40 +55,32 @@ export class PartnerApplicationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
-    private readonly passwords: PasswordService,
     private readonly auth: AuthService,
-    private readonly regTokens: RegistrationTokenService,
     private readonly shops: ShopsService,
     private readonly bankAccounts: BankAccountsService,
     private readonly workAreas: WorkAreasService,
     private readonly uploads: UploadsService,
+    private readonly mail: MailService,
   ) {}
 
-  /** Langkah 1: akun draft (UNVERIFIED) + token pendaftaran 24 jam. OTP dikirim saat submit. */
-  async start(dto: StartPartnerRegistrationDto): Promise<StartPartnerRegistrationResponse> {
-    if (await this.users.emailExists(dto.email)) throw this.emailTaken();
-    const passwordHash = await this.passwords.hash(dto.password);
-    try {
-      const app = await this.prisma.$transaction(async (tx) => {
-        const user = await this.users.create(
-          { role: dto.type, name: dto.name, email: dto.email, phone: dto.phone, passwordHash },
-          tx,
-        );
-        return tx.partnerApplication.create({ data: { userId: user.id, type: dto.type } });
-      });
-      const { token, expiresAt } = await this.regTokens.issue(app.userId);
-      return { registrationToken: token, expiresAt, applicationId: app.id };
-    } catch (err) {
-      if (isPrismaKnownError(err) && err.code === 'P2002') throw this.emailTaken();
-      throw err;
-    }
+  /**
+   * Daftar mitra = akun saja: User UNVERIFIED + PartnerApplication DRAFT, lalu OTP langsung
+   * dikirim. Verifikasi lewat POST /auth/otp/verify → akun aktif & langsung masuk (sama seperti
+   * pelanggan); data warung/kendaraan/dokumen/rekening dilengkapi setelah masuk.
+   */
+  register(dto: StartPartnerRegistrationDto): Promise<OtpSentResponse> {
+    return this.auth.register(dto, {
+      role: dto.type,
+      onCreated: (user, tx) =>
+        tx.partnerApplication.create({ data: { userId: user.id, type: dto.type } }),
+    });
   }
 
   async get(userId: string): Promise<PartnerApplicationResponse> {
     return this.toResponse(await this.load(userId), { includeDocumentUrls: true });
   }
 
-  /** Langkah 2 merchant – data warung (SHOP_DATA + SHOP_LOCATION). */
+  /** Lengkapi data merchant – data warung (SHOP_DATA + SHOP_LOCATION). */
   async saveShop(userId: string, dto: UpsertShopDto): Promise<PartnerApplicationResponse> {
     const app = await this.load(userId);
     this.assertType(app, 'MERCHANT');
@@ -87,7 +90,7 @@ export class PartnerApplicationsService {
     return this.get(userId);
   }
 
-  /** Langkah 2 kurir – kendaraan. */
+  /** Lengkapi data kurir – kendaraan. */
   async saveVehicle(userId: string, dto: VehicleDto): Promise<PartnerApplicationResponse> {
     const app = await this.load(userId);
     this.assertType(app, 'COURIER');
@@ -107,7 +110,7 @@ export class PartnerApplicationsService {
   }
 
   /**
-   * Langkah 3 kurir (10b) – wilayah kerja. Bukan item yang dinilai admin; setelah daftar
+   * Lengkapi data kurir (10b) – wilayah kerja. Bukan item yang dinilai admin; setelah disetujui
    * diganti lewat PUT /courier/work-areas kapan saja.
    */
   async saveWorkAreas(userId: string, dto: WorkAreasDto): Promise<PartnerApplicationResponse> {
@@ -117,7 +120,7 @@ export class PartnerApplicationsService {
     return this.get(userId);
   }
 
-  /** Langkah 3 – dokumen (publicId hasil unggah purpose PARTNER_DOCUMENT). */
+  /** Lengkapi data – dokumen (publicId hasil unggah purpose PARTNER_DOCUMENT). */
   async saveDocument(
     userId: string,
     kind: ApplicationItemKind,
@@ -152,7 +155,7 @@ export class PartnerApplicationsService {
     return this.get(userId);
   }
 
-  /** Langkah 4 – rekening pencairan (satu rekening utama; nama pemilik = nama akun). */
+  /** Lengkapi data – rekening pencairan (satu rekening utama; nama pemilik = nama akun). */
   async saveBankAccount(
     userId: string,
     dto: CreateBankAccountDto,
@@ -166,18 +169,18 @@ export class PartnerApplicationsService {
     return this.get(userId);
   }
 
-  /** "Daftar & kirim kode": cek kelengkapan → REVIEW → OTP verifikasi email. */
-  async submit(userId: string): Promise<OtpSentResponse> {
+  /** "Kirim untuk ditinjau": cek kelengkapan → REVIEW (tanpa OTP; email sudah terverifikasi). */
+  async submit(userId: string): Promise<PartnerApplicationResponse> {
     const app = await this.load(userId);
     if (app.status !== 'DRAFT') throw this.notEditable();
     await this.assertComplete(app);
-    const user = await this.users.getActive(userId);
-    await this.prisma.partnerApplication.update({
-      where: { id: app.id },
+    // Bersyarat status agar dua klik bersamaan tidak sama-sama lolos.
+    const updated = await this.prisma.partnerApplication.updateMany({
+      where: { id: app.id, status: 'DRAFT' },
       data: { status: 'REVIEW', submittedAt: new Date() },
     });
-    await this.regTokens.revokeForUser(userId);
-    return this.auth.sendVerificationOtp(user);
+    if (updated.count !== 1) throw this.notEditable();
+    return this.get(userId);
   }
 
   /** M15/K11 "Kirim ulang untuk ditinjau": semua item yang ditandai harus sudah diperbaiki. */
@@ -201,7 +204,6 @@ export class PartnerApplicationsService {
     return this.get(userId);
   }
 
-  /** Untuk job pembersih: draft > 24 jam yang tidak pernah dikirim. */
   /** Kendaraan kurir untuk ditampilkan ke pelanggan/warung ("Honda Beat · D 4821 XY"). */
   async courierVehicles(
     courierIds: string[],
@@ -243,6 +245,11 @@ export class PartnerApplicationsService {
     });
   }
 
+  /**
+   * Job pembersih: akun mitra yang tidak pernah memverifikasi email (UNVERIFIED) > 24 jam dihapus
+   * beserta berkasnya. Akun yang sudah terverifikasi TIDAK dihapus walau masih DRAFT — mereka
+   * mendapat email pengingat (`remindStaleDrafts`).
+   */
   async purgeAbandonedDrafts(olderThan: Date): Promise<number> {
     const drafts = await this.prisma.partnerApplication.findMany({
       where: { status: 'DRAFT', createdAt: { lt: olderThan }, user: { status: 'UNVERIFIED' } },
@@ -256,6 +263,57 @@ export class PartnerApplicationsService {
       });
     }
     return drafts.length;
+  }
+
+  /**
+   * Job harian: kirim email pengingat ke mitra terverifikasi yang pendaftarannya masih DRAFT
+   * (lihat `DRAFT_REMINDERS`). Klaim per baris lewat UPDATE bersyarat → aman bila beberapa
+   * instance menjalankan job bersamaan (email tidak terkirim dobel).
+   */
+  async remindStaleDrafts(now: Date = new Date()): Promise<number> {
+    const apps = await this.prisma.partnerApplication.findMany({
+      where: {
+        status: 'DRAFT',
+        user: { status: 'ACTIVE' },
+        OR: [
+          {
+            draftReminderCount: 0,
+            createdAt: { lt: new Date(now.getTime() - DRAFT_REMINDERS.firstAfterMs) },
+          },
+          {
+            draftReminderCount: { gte: 1, lt: DRAFT_REMINDERS.max },
+            draftRemindedAt: { lt: new Date(now.getTime() - DRAFT_REMINDERS.secondAfterMs) },
+          },
+        ],
+      },
+      include: { items: { include: { asset: true } }, user: true },
+      orderBy: { createdAt: 'asc' },
+      take: 200,
+    });
+    let sent = 0;
+    for (const app of apps) {
+      const claimed = await this.prisma.partnerApplication.updateMany({
+        where: { id: app.id, status: 'DRAFT', draftReminderCount: app.draftReminderCount },
+        data: { draftReminderCount: { increment: 1 }, draftRemindedAt: now },
+      });
+      if (claimed.count !== 1) continue;
+      const missing = await this.missingKinds(app);
+      await this.mail.enqueue(
+        'partner.complete_registration',
+        { email: app.user.email, name: app.user.name },
+        {
+          name: app.user.name,
+          partnerLabel: app.type === 'MERCHANT' ? 'warung' : 'kurir',
+          missing: missing.length
+            ? missing
+                .map((k) => `• ${k === 'WORK_AREA' ? 'Wilayah kerja' : ITEM_LABELS[k]}`)
+                .join('\n')
+            : '• Semua data sudah lengkap — tinggal tekan "Kirim untuk ditinjau".',
+        },
+      );
+      sent++;
+    }
+    return sent;
   }
 
   // ───────────── Respons ─────────────
@@ -358,15 +416,23 @@ export class PartnerApplicationsService {
     }
   }
 
-  private async assertComplete(app: AppWithItems): Promise<void> {
+  /** Item wajib yang belum diisi (+ `WORK_AREA` untuk kurir tanpa wilayah utama). */
+  private async missingKinds(app: AppWithItems): Promise<(ApplicationItemKind | 'WORK_AREA')[]> {
     const byKind = new Map(app.items.map((i) => [i.kind, i]));
-    const missing: string[] = PARTNER_KINDS[app.type].required.filter((k) => {
-      const item = byKind.get(k);
-      return DOCUMENT_KINDS.has(k) ? !item?.assetId : !item;
-    });
+    const missing: (ApplicationItemKind | 'WORK_AREA')[] = PARTNER_KINDS[app.type].required.filter(
+      (k) => {
+        const item = byKind.get(k);
+        return DOCUMENT_KINDS.has(k) ? !item?.assetId : !item;
+      },
+    );
     if (app.type === 'COURIER' && !(await this.workAreas.hasPrimary(app.userId))) {
       missing.push('WORK_AREA');
     }
+    return missing;
+  }
+
+  private async assertComplete(app: AppWithItems): Promise<void> {
+    const missing = await this.missingKinds(app);
     if (missing.length) {
       throw new AppException(
         ErrorCode.APPLICATION_INCOMPLETE,
@@ -398,14 +464,6 @@ export class PartnerApplicationsService {
     return new AppException(
       ErrorCode.APPLICATION_NOT_EDITABLE,
       'Data pendaftaran tidak bisa diubah pada tahap ini.',
-      HttpStatus.CONFLICT,
-    );
-  }
-
-  private emailTaken(): AppException {
-    return new AppException(
-      ErrorCode.EMAIL_TAKEN,
-      'Email sudah terdaftar. Silakan masuk.',
       HttpStatus.CONFLICT,
     );
   }

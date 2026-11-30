@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Query,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import {
@@ -30,6 +31,7 @@ import {
   RejectDto,
   WithdrawalResponse,
 } from '@/modules/wallet/dto/wallet.dto';
+import { PartnerActiveGuard } from '@/modules/partners/access/partner-active.guard';
 import { WithdrawalsService } from './withdrawals.service';
 
 @ApiTags('saldo / tarik saldo')
@@ -40,6 +42,8 @@ export class WithdrawalsController {
   constructor(private readonly withdrawals: WithdrawalsService) {}
 
   @Post()
+  // Merchant/kurir: hanya bila pendaftaran sudah disetujui (pelanggan tidak terpengaruh).
+  @UseGuards(PartnerActiveGuard)
   @UseInterceptors(IdempotencyInterceptor)
   @ApiHeader({
     name: 'Idempotency-Key',

@@ -11,15 +11,10 @@ import {
   AdminPartnerApplicationsController,
   PartnerApplicationController,
 } from './controllers/partner-application.controller';
-import {
-  PartnerDraftController,
-  PartnerRegistrationController,
-} from './controllers/partner-registration.controller';
+import { PartnerRegistrationController } from './controllers/partner-registration.controller';
 import { PartnerApplicationsService } from './partner-applications.service';
 import { PartnerReviewService } from './partner-review.service';
 import { PartnersProcessor } from './partners.processor';
-import { RegistrationTokenGuard } from './registration-token.guard';
-import { RegistrationTokenService } from './registration-token.service';
 
 @Module({
   imports: [
@@ -33,17 +28,10 @@ import { RegistrationTokenService } from './registration-token.service';
   ],
   controllers: [
     PartnerRegistrationController,
-    PartnerDraftController,
     PartnerApplicationController,
     AdminPartnerApplicationsController,
   ],
-  providers: [
-    PartnerApplicationsService,
-    PartnerReviewService,
-    RegistrationTokenService,
-    RegistrationTokenGuard,
-    PartnersProcessor,
-  ],
+  providers: [PartnerApplicationsService, PartnerReviewService, PartnersProcessor],
   exports: [PartnerApplicationsService],
 })
 export class PartnersModule {}
