@@ -117,3 +117,54 @@ export class MerchantShopResponse extends ShopDetailResponse {
   @ApiProperty() isActive!: boolean;
   @ApiProperty({ enum: ShopOperationalStatus }) opStatus!: ShopOperationalStatus;
 }
+
+// ───────────── "Pilihan terlaris" (01) ─────────────
+
+export class BestSellerShopRefResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty({ example: 1.2, description: 'Jarak garis lurus (km, 1 desimal)' })
+  distanceKm!: number;
+  @ApiProperty({ type: RatingResponse }) rating!: RatingResponse;
+  @ApiProperty({ description: 'Sama dengan `openState.isOpen` warung' }) isOpen!: boolean;
+  @ApiProperty({ nullable: true, type: String, example: 'Diskon 20% menu pilihan' })
+  promoTitle!: string | null;
+}
+
+export class BestSellerMenuItemResponse {
+  @ApiProperty() menuItemId!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty({ nullable: true, type: String }) photoUrl!: string | null;
+  @ApiProperty({ example: 27500, description: 'Harga normal (integer rupiah)' }) price!: number;
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    description: 'Harga spesial yang sedang berlaku (harga normal tampil dicoret)',
+  })
+  specialPrice!: number | null;
+  @ApiProperty({ nullable: true, type: String }) specialPromoTitle!: string | null;
+  @ApiProperty({ description: 'false = label "Habis"' }) isAvailable!: boolean;
+  @ApiProperty({
+    example: 128,
+    description: '"X terjual": Σ qty pada pesanan selesai dalam `windowDays` (0 = cadangan)',
+  })
+  soldCount!: number;
+  @ApiProperty({ type: BestSellerShopRefResponse }) shop!: BestSellerShopRefResponse;
+}
+
+export class BestSellerShopResponse extends ShopListItemResponse {
+  @ApiProperty({
+    example: 42,
+    description: '"X terjual": jumlah pesanan selesai dalam `windowDays` (0 = cadangan)',
+  })
+  soldCount!: number;
+}
+
+export class BestSellersResponse {
+  @ApiProperty({ example: 30, description: 'Jendela hitung "X terjual" (hari)' })
+  windowDays!: number;
+  @ApiProperty({ type: [BestSellerMenuItemResponse], description: 'Tab "Menu"' })
+  menu!: BestSellerMenuItemResponse[];
+  @ApiProperty({ type: [BestSellerShopResponse], description: 'Tab "Warung"' })
+  shops!: BestSellerShopResponse[];
+}

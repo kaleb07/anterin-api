@@ -1,4 +1,6 @@
 import request from 'supertest';
+import { PrismaService } from '@/infrastructure/prisma/prisma.service';
+import type { OrderStatus } from '@/infrastructure/prisma/generated/enums';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { AppException } from '@/common/exceptions/app.exception';
 import { registerAndVerify } from '../utils/auth-helpers';
@@ -33,6 +35,8 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
   let inactive: RegisteredPartner; // ±1 km, belum disetujui
   let shopIds: Record<string, string>;
   let customerToken: string;
+  let customerEmail: string;
+  let bakmiItemId: string; // menu rekomendasi warung `near` (diisi di blok menu)
   const http = () => request(ctx.app.getHttpServer());
 
   const list = async (query: Record<string, string | number | boolean>, token?: string) => {
@@ -76,7 +80,9 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       far: await ids(far),
       inactive: await ids(inactive),
     };
-    customerToken = `Bearer ${(await registerAndVerify(http, ctx.mail, 'katalog')).login.body.accessToken as string}`;
+    const customer = await registerAndVerify(http, ctx.mail, 'katalog');
+    customerEmail = customer.email;
+    customerToken = `Bearer ${customer.login.body.accessToken as string}`;
   }, SETUP_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -138,6 +144,7 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
         })
         .expect(201);
       itemId = item.body.id as string;
+      bakmiItemId = itemId;
       expect(item.body.photoUrl).toContain('f_auto,q_auto,c_limit,w_480');
 
       const bad = await http()
@@ -254,6 +261,155 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
         c.items.map((i) => i.id),
       );
       expect(names).not.toContain(soldOutId);
+    });
+  });
+
+  describe('pilihan terlaris (01)', () => {
+    interface BestMenu {
+      menuItemId: string;
+      name: string;
+      photoUrl: string | null;
+      price: number;
+      specialPrice: number | null;
+      specialPromoTitle: string | null;
+      isAvailable: boolean;
+      soldCount: number;
+      shop: {
+        id: string;
+        name: string;
+        distanceKm: number;
+        rating: { average: number | null; count: number };
+        isOpen: boolean;
+        promoTitle: string | null;
+      };
+    }
+    interface BestShop extends ListItem {
+      soldCount: number;
+    }
+    const best = async (query: Record<string, string | number> = {}) =>
+      (
+        await http()
+          .get('/api/v1/catalog/best-sellers')
+          .query({ lat: base.lat, lng: base.lng, radiusKm: 5, limit: 20, ...query })
+          .expect(200)
+      ).body as { windowDays: number; menu: BestMenu[]; shops: BestShop[] };
+    const ourShops = (shops: BestShop[]) =>
+      shops.filter((s) => Object.values(shopIds).includes(s.id));
+    const ourMenu = (menu: BestMenu[]) =>
+      menu.filter((m) => Object.values(shopIds).includes(m.shop.id));
+
+    /** Pesanan langsung di DB (alur checkout → antar sudah diuji di orders.e2e). */
+    let seq = 0;
+    const seedOrder = async (
+      status: OrderStatus,
+      deliveredAt: Date | null,
+      lines: { qty: number; removed?: boolean }[],
+    ) => {
+      const prisma = ctx.app.get(PrismaService);
+      const customer = await prisma.user.findUniqueOrThrow({ where: { email: customerEmail } });
+      seq += 1;
+      await prisma.order.create({
+        data: {
+          code: `BST-${Date.now().toString(36)}-${seq}`,
+          customerId: customer.id,
+          shopId: shopIds.near,
+          status,
+          shopName: 'Bakmi Jaya Uji',
+          deliveryAddress: 'Jl. Uji No. 1',
+          receiverName: 'Pengguna Uji',
+          receiverPhone: '081230000000',
+          deliveryLat: base.lat,
+          deliveryLng: base.lng,
+          originalSubtotal: 27500,
+          subtotal: 27500,
+          deliveryFee: 8000,
+          total: 35500,
+          distanceMeters: 1000,
+          travelMinutes: 5,
+          commissionPct: 10,
+          courierCutPct: 10,
+          merchantEarning: 24750,
+          courierEarning: 7200,
+          platformEarning: 3550,
+          merchantDeadline: new Date(),
+          deliveredAt,
+          items: {
+            create: lines.map((l) => ({
+              menuItemId: bakmiItemId,
+              name: 'Bakmi ayam pangsit',
+              qty: l.qty,
+              unitPrice: 27500,
+              effectiveUnitPrice: 27500,
+              lineTotal: 27500 * l.qty,
+              removedAt: l.removed ? new Date() : null,
+            })),
+          },
+        },
+      });
+    };
+
+    it('validasi query: lat/lng wajib, limit 1–20', async () => {
+      await http().get('/api/v1/catalog/best-sellers').expect(400);
+      await http()
+        .get('/api/v1/catalog/best-sellers')
+        .query({ lat: base.lat, lng: base.lng, limit: 21 })
+        .expect(400);
+    });
+
+    it('data baru: tidak kosong — cadangan soldCount 0 (menu rekomendasi, warung terdekat)', async () => {
+      const r = await best();
+      expect(r.windowDays).toBe(30);
+      const shops = ourShops(r.shops);
+      expect(shops.map((s) => s.id).sort()).toEqual([shopIds.near, shopIds.near2].sort());
+      expect(shops.every((s) => s.soldCount === 0 && s.isFavorite === false)).toBe(true);
+      expect(Object.keys(shops[0]).sort()).toEqual(
+        [
+          'id',
+          'name',
+          'categories',
+          'distanceKm',
+          'rating',
+          'bannerUrl',
+          'openState',
+          'isFavorite',
+          'promoTitle',
+          'soldCount',
+        ].sort(),
+      );
+
+      const menu = ourMenu(r.menu);
+      expect(menu.map((m) => m.menuItemId)).toEqual([bakmiItemId]); // menu terhapus tidak ikut
+      expect(menu[0]).toMatchObject({
+        name: 'Bakmi ayam pangsit',
+        price: 27500,
+        specialPrice: null,
+        specialPromoTitle: null,
+        isAvailable: true,
+        soldCount: 0,
+        shop: { id: shopIds.near, name: 'Bakmi Jaya Uji', isOpen: true, promoTitle: null },
+      });
+      expect(menu[0].photoUrl).toContain('w_480');
+      expect(menu[0].shop.distanceKm).toBeCloseTo(1, 0);
+      expect(menu[0].shop.rating).toEqual({ average: null, count: 0 });
+    });
+
+    it('"X terjual": hanya DELIVERED dalam 30 hari, baris yang dihapus tidak dihitung', async () => {
+      await seedOrder('DELIVERED', new Date(), [{ qty: 3 }, { qty: 5, removed: true }]);
+      await seedOrder('DELIVERED', new Date(Date.now() - 40 * 24 * 3600_000), [{ qty: 11 }]);
+      await seedOrder('CANCELLED_BY_CUSTOMER', null, [{ qty: 7 }]);
+
+      const r = await best();
+      const menu = ourMenu(r.menu);
+      expect(menu.find((m) => m.menuItemId === bakmiItemId)?.soldCount).toBe(3);
+
+      const shops = ourShops(r.shops);
+      expect(shops.map((s) => s.id)).toEqual([shopIds.near, shopIds.near2]); // terjual dulu
+      expect(shops.map((s) => s.soldCount)).toEqual([1, 0]);
+
+      // Di luar radius → tidak tampil
+      const away = await best({ lat: base.lat - 0.5, radiusKm: 0.5 });
+      expect(ourShops(away.shops)).toEqual([]);
+      expect(ourMenu(away.menu)).toEqual([]);
     });
   });
 

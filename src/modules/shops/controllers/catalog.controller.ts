@@ -21,8 +21,14 @@ import { type AuthedRequest, CurrentUser, Public, Roles } from '@/common/decorat
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
-import { ListShopsQueryDto, ShopDetailQueryDto } from '../dto/shop.dto';
-import { ShopCategoryResponse, ShopDetailResponse, ShopListResponse } from '../dto/shop.response';
+import { BestSellersQueryDto, ListShopsQueryDto, ShopDetailQueryDto } from '../dto/shop.dto';
+import {
+  BestSellersResponse,
+  ShopCategoryResponse,
+  ShopDetailResponse,
+  ShopListResponse,
+} from '../dto/shop.response';
+import { BestSellersService } from '../best-sellers.service';
 import { FavoritesService } from '../favorites.service';
 import { ShopsService } from '../shops.service';
 
@@ -37,6 +43,7 @@ export class CatalogController {
   constructor(
     private readonly shops: ShopsService,
     private readonly prisma: PrismaService,
+    private readonly bestSellers: BestSellersService,
   ) {}
 
   @Public()
@@ -48,6 +55,21 @@ export class CatalogController {
       orderBy: { sortOrder: 'asc' },
       select: { slug: true, name: true },
     });
+  }
+
+  @Public()
+  @Get('catalog/best-sellers')
+  @ApiOperation({
+    summary: 'Pilihan terlaris di sekitar (01): menu & warung, "X terjual" 30 hari',
+    description:
+      'Publik. Warung aktif dalam radius (PostGIS ST_DWithin). "X terjual" dihitung dari pesanan ' +
+      'DELIVERED dalam `windowDays` hari: menu = Σ qty (baris yang dihapus tidak dihitung), ' +
+      'warung = jumlah pesanan. Urut terjual → rating warung → jarak. Bila kurang dari `limit`, ' +
+      'diisi cadangan (soldCount 0; menu rekomendasi dulu) agar bagian ini tidak kosong.',
+  })
+  @ApiOkResponse({ type: BestSellersResponse })
+  bestSellersNearby(@Query() query: BestSellersQueryDto): Promise<BestSellersResponse> {
+    return this.bestSellers.get(query);
   }
 
   @Public()

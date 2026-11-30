@@ -30,6 +30,39 @@ export interface NearbyFilter {
   limit: number;
 }
 
+export interface BestSellerFilter {
+  lat: number;
+  lng: number;
+  radiusM: number;
+  /** Awal jendela hitung (pesanan dengan `delivered_at >= since`). */
+  since: Date;
+  limit: number;
+}
+
+export interface BestSellerShopRow extends NearbyRow {
+  /** Jumlah pesanan DELIVERED dalam jendela. */
+  sold_count: number;
+}
+
+export interface BestSellerMenuRow {
+  id: string;
+  shop_id: string;
+  name: string;
+  price: number;
+  is_available: boolean;
+  is_recommended: boolean;
+  photo_public_id: string | null;
+  photo_version: number | null;
+  /** Σ qty baris pesanan DELIVERED dalam jendela (baris yang dihapus tidak dihitung). */
+  sold_count: number;
+  shop_name: string;
+  shop_op_status: 'OPEN' | 'CLOSED' | 'BREAK';
+  shop_is_active: boolean;
+  shop_rating_sum: number;
+  shop_rating_count: number;
+  distance_m: number;
+}
+
 /** Escape wildcard ILIKE agar input user diperlakukan sebagai teks biasa. */
 export function likePattern(q: string): string {
   return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -167,5 +200,85 @@ export class ShopsRepository {
       WHERE ${Prisma.join(conditions, ' AND ')}
       ORDER BY distance_m ASC
       LIMIT ${f.limit}`;
+  }
+
+  /** CTE `near`: warung aktif dalam radius (ST_DWithin, indeks GiST) + jarak & rata-rata rating. */
+  private nearCte(f: BestSellerFilter): Prisma.Sql {
+    const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${f.lng}, ${f.lat}), 4326)::geography`;
+    return Prisma.sql`near AS (
+      SELECT s.id, s.name, s.op_status, s.is_active, s.rating_sum, s.rating_count, s.banner_asset_id,
+             ST_Distance(s.location, ${point}) AS distance_m,
+             CASE WHEN s.rating_count > 0 THEN s.rating_sum::float8 / s.rating_count END AS rating_avg
+      FROM shops s
+      WHERE s.is_active AND ST_DWithin(s.location, ${point}, ${f.radiusM})
+    )`;
+  }
+
+  /**
+   * "Pilihan terlaris – Warung" (01): warung terdekat + jumlah pesanan DELIVERED dalam jendela.
+   * Urut terjual → rating (null di akhir) → jarak; warung tanpa penjualan ikut sebagai cadangan.
+   */
+  bestSellerShops(f: BestSellerFilter): Promise<BestSellerShopRow[]> {
+    return this.prisma.$queryRaw<BestSellerShopRow[]>`
+      WITH ${this.nearCte(f)},
+      sold AS (
+        SELECT o.shop_id, COUNT(*)::int AS sold
+        FROM orders o
+        JOIN near n ON n.id = o.shop_id
+        WHERE o.status = 'DELIVERED' AND o.delivered_at >= ${f.since}
+        GROUP BY o.shop_id
+      )
+      SELECT n.id, n.name, n.op_status, n.is_active, n.rating_sum, n.rating_count, n.distance_m,
+             b.public_id AS banner_public_id, b.version AS banner_version,
+             COALESCE(sold.sold, 0)::int AS sold_count
+      FROM near n
+      LEFT JOIN sold ON sold.shop_id = n.id
+      LEFT JOIN uploaded_assets b ON b.id = n.banner_asset_id
+      ORDER BY sold_count DESC, n.rating_avg DESC NULLS LAST, n.distance_m ASC
+      LIMIT ${f.limit}`;
+  }
+
+  /**
+   * "Pilihan terlaris – Menu" (01): menu (belum dihapus) warung terdekat + Σ qty terjual dalam
+   * jendela. Mengambil ≤ `limit` menu terlaris DAN ≤ `limit` cadangan (terjual 0: rekomendasi →
+   * rating → jarak); penggabungan akhir di `rankBestSellers`.
+   */
+  bestSellerMenuItems(f: BestSellerFilter): Promise<BestSellerMenuRow[]> {
+    return this.prisma.$queryRaw<BestSellerMenuRow[]>`
+      WITH ${this.nearCte(f)},
+      sold AS (
+        SELECT oi.menu_item_id, SUM(oi.qty)::int AS sold
+        FROM orders o
+        JOIN near n ON n.id = o.shop_id
+        JOIN order_items oi ON oi.order_id = o.id
+        WHERE o.status = 'DELIVERED' AND o.delivered_at >= ${f.since} AND oi.removed_at IS NULL
+        GROUP BY oi.menu_item_id
+      ),
+      cand AS (
+        SELECT m.id, m.shop_id, m.name, m.price, m.is_available, m.is_recommended,
+               m.photo_asset_id, m.sort_order, COALESCE(sold.sold, 0)::int AS sold_count,
+               n.name AS shop_name, n.op_status AS shop_op_status, n.is_active AS shop_is_active,
+               n.rating_sum AS shop_rating_sum, n.rating_count AS shop_rating_count,
+               n.rating_avg, n.distance_m
+        FROM menu_items m
+        JOIN near n ON n.id = m.shop_id
+        LEFT JOIN sold ON sold.menu_item_id = m.id
+        WHERE m.deleted_at IS NULL
+      ),
+      picked AS (
+        (SELECT * FROM cand WHERE sold_count > 0
+         ORDER BY sold_count DESC, rating_avg DESC NULLS LAST, distance_m ASC
+         LIMIT ${f.limit})
+        UNION ALL
+        (SELECT * FROM cand WHERE sold_count = 0
+         ORDER BY is_recommended DESC, rating_avg DESC NULLS LAST, distance_m ASC, sort_order ASC
+         LIMIT ${f.limit})
+      )
+      SELECT p.id, p.shop_id, p.name, p.price, p.is_available, p.is_recommended, p.sold_count,
+             p.shop_name, p.shop_op_status, p.shop_is_active, p.shop_rating_sum,
+             p.shop_rating_count, p.distance_m,
+             a.public_id AS photo_public_id, a.version AS photo_version
+      FROM picked p
+      LEFT JOIN uploaded_assets a ON a.id = p.photo_asset_id`;
   }
 }

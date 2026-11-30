@@ -123,8 +123,8 @@ const toNumber = ({ value }: { value: unknown }) =>
 const toBool = ({ value }: { value: unknown }) =>
   value === true || value === 'true' || value === '1';
 
-/** Layar 02 – jelajahi warung terdekat. */
-export class ListShopsQueryDto {
+/** Titik pelanggan + radius — dipakai bersama daftar warung (02) & "Pilihan terlaris" (01). */
+export class NearbyQueryDto {
   @ApiProperty({ example: -6.8915 })
   @Transform(toNumber)
   @IsNumber()
@@ -146,7 +146,10 @@ export class ListShopsQueryDto {
   @Min(0.5)
   @Max(15)
   radiusKm: number = 5;
+}
 
+/** Layar 02 – jelajahi warung terdekat. */
+export class ListShopsQueryDto extends NearbyQueryDto {
   @ApiPropertyOptional({ example: 'mie-bakso' })
   @IsOptional()
   @IsString()
@@ -184,6 +187,22 @@ export class ListShopsQueryDto {
   @Min(1)
   @Max(50)
   limit: number = 20;
+}
+
+/** Layar 01 – "Pilihan terlaris" (tab Menu / Warung). */
+export class BestSellersQueryDto extends NearbyQueryDto {
+  @ApiPropertyOptional({
+    default: 6,
+    minimum: 1,
+    maximum: 20,
+    description: 'Jumlah maksimal per daftar (menu & warung masing-masing)',
+  })
+  @IsOptional()
+  @Transform(toNumber)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  limit: number = 6;
 }
 
 export class ShopDetailQueryDto {

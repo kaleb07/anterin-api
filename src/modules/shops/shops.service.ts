@@ -7,6 +7,7 @@ import type {
   MenuItem,
   Prisma,
   Shop,
+  ShopHours,
   UploadedAsset,
 } from '@/infrastructure/prisma/generated/client';
 import type { ShopOperationalStatus } from '@/infrastructure/prisma/generated/enums';
@@ -25,20 +26,53 @@ import type {
   MerchantShopResponse,
   OpenStateResponse,
   ShopDetailResponse,
+  ShopListItemResponse,
   ShopListResponse,
 } from './dto/shop.response';
 import { type DayHours, computeOpenState, formatHHmm, parseHHmm } from './opening-hours';
-import { ShopsRepository } from './shops.repository';
+import { type NearbyRow, ShopsRepository } from './shops.repository';
 
 const MAX_SCAN = 300;
 
 type ShopWithMedia = Shop & { banner: UploadedAsset | null };
 type ItemWithPhoto = MenuItem & { photo: UploadedAsset | null };
+type SpecialPrices = Map<string, { price: number; title: string; endsAt: Date }>;
 
-const rating = (sum: number, count: number) => ({
+/** Rating warung untuk respons: rata-rata dibulatkan 1 desimal (null bila belum ada ulasan). */
+export const shopRating = (sum: number, count: number) => ({
   average: count > 0 ? Math.round((sum / count) * 10) / 10 : null,
   count,
 });
+
+/** Jarak (meter) → km dibulatkan 0,1 seperti kartu warung (02). */
+export const roundKm = (meters: number) => Math.round(Number(meters) / 100) / 10;
+
+/** Label promo di kartu warung (02), mis. "Diskon 20% menu pilihan". */
+export const promoTitleOf = (shopId: string, livePromos: PromoRule[]): string | null =>
+  livePromos.find((p) => p.shopId === shopId)?.title ?? null;
+
+/** Harga spesial menu yang berlaku — hanya bila lebih murah dari harga normal. */
+export function specialOf(
+  item: { id: string; price: number },
+  specials: SpecialPrices,
+): { specialPrice: number | null; specialPromoTitle: string | null; specialEndsAt: Date | null } {
+  const special = specials.get(item.id);
+  const hasSpecial = !!special && special.price < item.price;
+  return {
+    specialPrice: hasSpecial ? special.price : null,
+    specialPromoTitle: hasSpecial ? special.title : null,
+    specialEndsAt: hasSpecial ? special.endsAt : null,
+  };
+}
+
+/** Data pendukung untuk membentuk kartu warung (02) dari `NearbyRow`. */
+export interface ShopCardContext {
+  categories: Map<string, { slug: string; name: string }[]>;
+  hours: ShopHours[];
+  favorites: Set<string>;
+  livePromos: PromoRule[];
+  now: Date;
+}
 
 @Injectable()
 export class ShopsService {
@@ -270,32 +304,14 @@ export class ShopsService {
     });
     const ids = rows.map((r) => r.id);
     const now = new Date();
-    const [hours, categories, favorites, promos] = await Promise.all([
+    const [hours, categories, favorites, livePromos] = await Promise.all([
       this.repo.hoursFor(ids),
       this.repo.categoriesFor(ids),
       userId ? this.repo.favoriteIds(userId, ids) : Promise.resolve(new Set<string>()),
-      this.promoRules.forShops(ids, now),
+      this.livePromos(ids, now),
     ]);
-    const livePromos = promos.filter((p) => liveCheck(p, now) === null);
-    const items = rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      categories: categories.get(r.id) ?? [],
-      distanceKm: Math.round(Number(r.distance_m) / 100) / 10,
-      rating: rating(r.rating_sum, r.rating_count),
-      bannerUrl: this.uploads.publicUrl(
-        r.banner_public_id ? { publicId: r.banner_public_id, version: r.banner_version } : null,
-        640,
-      ),
-      openState: computeOpenState(
-        { isActive: r.is_active, opStatus: r.op_status },
-        hours.filter((h) => h.shopId === r.id),
-        now,
-      ),
-      isFavorite: favorites.has(r.id),
-      // Label promo di kartu warung (02), mis. "Diskon 20% menu pilihan".
-      promoTitle: livePromos.find((p) => p.shopId === r.id)?.title ?? null,
-    }));
+    const ctx: ShopCardContext = { categories, hours, favorites, livePromos, now };
+    const items = rows.map((r) => this.shopCard(r, ctx));
     // Warung buka lebih dulu, lalu yang terdekat.
     items.sort(
       (a, b) =>
@@ -405,12 +421,14 @@ export class ShopsService {
     return { id: shop.id, name: shop.name, location: await this.repo.location(shop.id) };
   }
 
+  /** Promo warung yang sedang berlaku saat `at`. */
+  async livePromos(shopIds: string[], at: Date = new Date()): Promise<PromoRule[]> {
+    return (await this.promoRules.forShops(shopIds, at)).filter((p) => liveCheck(p, at) === null);
+  }
+
   /** Harga spesial termurah yang sedang berlaku per menu. */
-  specialPrices(
-    promos: PromoRule[],
-    at: Date = new Date(),
-  ): Map<string, { price: number; title: string; endsAt: Date }> {
-    const map = new Map<string, { price: number; title: string; endsAt: Date }>();
+  specialPrices(promos: PromoRule[], at: Date = new Date()): SpecialPrices {
+    const map: SpecialPrices = new Map();
     for (const p of promos) {
       if (p.type !== 'ITEM_PRICE' || liveCheck(p, at) !== null) continue;
       for (const [itemId, price] of p.items) {
@@ -429,25 +447,45 @@ export class ShopsService {
     return computeOpenState(shop, hours);
   }
 
-  menuItemResponse(
-    i: ItemWithPhoto,
-    specials: Map<string, { price: number; title: string; endsAt: Date }> = new Map(),
-  ): MenuItemResponse {
-    const special = specials.get(i.id);
-    const hasSpecial = !!special && special.price < i.price;
+  /** Kartu warung (02) — dipakai daftar warung terdekat & "Pilihan terlaris". */
+  shopCard(r: NearbyRow, ctx: ShopCardContext): ShopListItemResponse {
+    return {
+      id: r.id,
+      name: r.name,
+      categories: ctx.categories.get(r.id) ?? [],
+      distanceKm: roundKm(r.distance_m),
+      rating: shopRating(r.rating_sum, r.rating_count),
+      bannerUrl: this.uploads.publicUrl(
+        r.banner_public_id ? { publicId: r.banner_public_id, version: r.banner_version } : null,
+        640,
+      ),
+      openState: computeOpenState(
+        { isActive: r.is_active, opStatus: r.op_status },
+        ctx.hours.filter((h) => h.shopId === r.id),
+        ctx.now,
+      ),
+      isFavorite: ctx.favorites.has(r.id),
+      promoTitle: promoTitleOf(r.id, ctx.livePromos),
+    };
+  }
+
+  /** URL foto menu (lebar yang sama di semua tampilan menu pelanggan). */
+  menuPhotoUrl(photo: Pick<UploadedAsset, 'publicId' | 'version'> | null): string | null {
+    return this.uploads.publicUrl(photo, 480);
+  }
+
+  menuItemResponse(i: ItemWithPhoto, specials: SpecialPrices = new Map()): MenuItemResponse {
     return {
       id: i.id,
       categoryId: i.categoryId,
       name: i.name,
       description: i.description,
       price: i.price,
-      photoUrl: this.uploads.publicUrl(i.photo, 480),
+      photoUrl: this.menuPhotoUrl(i.photo),
       isAvailable: i.isAvailable,
       isRecommended: i.isRecommended,
       sortOrder: i.sortOrder,
-      specialPrice: hasSpecial ? special.price : null,
-      specialPromoTitle: hasSpecial ? special.title : null,
-      specialEndsAt: hasSpecial ? special.endsAt : null,
+      ...specialOf(i, specials),
     };
   }
 
@@ -485,9 +523,7 @@ export class ShopsService {
       },
     });
     const now = new Date();
-    const promos = (await this.promoRules.forShops([shopId], now)).filter(
-      (p) => liveCheck(p, now) === null,
-    );
+    const promos = await this.livePromos([shopId], now);
     const specials = this.specialPrices(promos, now);
     const items = shop.menuItems.map((i) => this.menuItemResponse(i, specials));
     const menu: MenuCategoryResponse[] = shop.menuCategories.map((c) => ({
@@ -505,7 +541,7 @@ export class ShopsService {
       location: await this.repo.location(shop.id),
       categories: shop.categories.map((c) => ({ slug: c.category.slug, name: c.category.name })),
       hours: shop.hours.map((h) => this.hoursResponse(h)),
-      rating: rating(shop.ratingSum, shop.ratingCount),
+      rating: shopRating(shop.ratingSum, shop.ratingCount),
       bannerUrl: this.uploads.publicUrl(shop.banner, 960),
       openState: computeOpenState(shop, shop.hours),
       recommended: items.filter((i) => i.isRecommended),
