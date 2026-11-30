@@ -65,16 +65,23 @@ export default async function globalSetup(): Promise<void> {
   }
 
   try {
-    const redis = await new RedisContainer('redis:7-alpine').start();
+    const redis = await withRetry('Redis Testcontainers', () =>
+      new RedisContainer('redis:7-alpine').start(),
+    );
     globalThis.__E2E__ = { redis, createdNeonBranch };
 
+    // Idempoten: migrasi yang sudah diterapkan dilewati.
     const prismaBin = require.resolve('prisma/build/index.js');
-    execFileSync(process.execPath, [prismaBin, 'migrate', 'deploy'], {
-      env: { ...process.env, DATABASE_URL: pooled, DIRECT_URL: direct },
-      stdio: 'pipe',
+    await withRetry('prisma migrate deploy', () => {
+      execFileSync(process.execPath, [prismaBin, 'migrate', 'deploy'], {
+        env: { ...process.env, DATABASE_URL: pooled, DIRECT_URL: direct },
+        stdio: 'pipe',
+      });
+      return Promise.resolve();
     });
 
-    await seedTestArea(direct);
+    // Idempoten: ON CONFLICT / UPDATE.
+    await withRetry('seed area uji', () => seedTestArea(direct));
 
     const info: ContainersInfo = { DATABASE_URL: pooled, REDIS_URL: redis.getConnectionUrl() };
     writeFileSync(CONTAINERS_FILE, JSON.stringify(info), { mode: 0o600 });
@@ -84,6 +91,49 @@ export default async function globalSetup(): Promise<void> {
     if (createdNeonBranch) await deleteBranch(createdNeonBranch).catch(() => undefined);
     throw err;
   }
+}
+
+const RETRY_ATTEMPTS = 3;
+
+/**
+ * Langkah setup yang menyentuh jaringan (Docker/Ryuk, Neon) kadang gagal sesaat di runner CI —
+ * mis. `AggregateError` dari Node saat koneksi TCP ke semua alamat (IPv4/IPv6) gagal. Coba ulang
+ * dengan jeda, dan cetak rincian error karena Jest hanya menampilkan "[AggregateError]".
+ */
+async function withRetry<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      const detail = describeError(err);
+      if (attempt >= RETRY_ATTEMPTS) {
+        throw new Error(`${label} gagal setelah ${RETRY_ATTEMPTS} percobaan: ${detail}`, {
+          cause: err,
+        });
+      }
+      console.warn(
+        `[e2e setup] ${label} gagal (percobaan ${attempt}/${RETRY_ATTEMPTS}): ${detail} — coba lagi`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 3_000 * attempt));
+    }
+  }
+}
+
+/**
+ * Ringkasan error satu baris, termasuk isi AggregateError & stderr Prisma. Tidak memuat
+ * connection string (pesan pg/Prisma hanya menyebut host, bukan kata sandi).
+ */
+function describeError(err: unknown): string {
+  if (err instanceof AggregateError) {
+    return `AggregateError [${err.errors.map(describeError).join('; ')}]`;
+  }
+  if (!(err instanceof Error)) return String(err);
+  const e = err as NodeJS.ErrnoException & { address?: string; port?: number; stderr?: Buffer };
+  const parts = [e.code, e.message.split('\n')[0]?.slice(0, 300)];
+  if (e.address) parts.push(`${e.address}:${e.port ?? ''}`);
+  const stderr = e.stderr?.toString().trim();
+  if (stderr) parts.push(`stderr: ${stderr.slice(-500)}`);
+  return parts.filter(Boolean).join(' ');
 }
 
 /** Kotak area uji yang menampung `randomBase()` (+ geseran ≤ 6 km) di partner-helpers. */
