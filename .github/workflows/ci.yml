@@ -9,10 +9,27 @@ name: CI
 # app lokal DAN API di Render) dan Render (deploy dari branch `dev`). Push ke `dev` → check, docker, e2e →
 # migrate-dev; Render (autoDeployTrigger: checksPass) baru deploy setelah semuanya hijau.
 
+# Push/PR yang HANYA mengubah dokumen & file non-kode di bawah ini tidak menjalankan CI (lebih hemat).
+# Bila ada file kode yang ikut berubah, CI tetap berjalan penuh. Daftar ini disamakan dengan
+# buildFilter.ignoredPaths di render.yaml agar commit dokumen juga tidak memicu deploy.
 on:
   push:
     branches: [dev]
+    paths-ignore:
+      - '**/*.md'
+      - docs/**
+      - .env.example
+      - .editorconfig
+      - .gitattributes
+      - docker-compose.yml
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - docs/**
+      - .env.example
+      - .editorconfig
+      - .gitattributes
+      - docker-compose.yml
 
 concurrency:
   group: ci-${{ github.ref }}

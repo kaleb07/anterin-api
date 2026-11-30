@@ -3,7 +3,7 @@ import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { OrderStatus } from '@/infrastructure/prisma/generated/enums';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { AppException } from '@/common/exceptions/app.exception';
-import { registerAndVerify } from '../utils/auth-helpers';
+import { registerAndVerify, uniqueEmail } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
   type Ctx,
@@ -300,6 +300,25 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
 
     /** Pesanan langsung di DB (alur checkout → antar sudah diuji di orders.e2e). */
     let seq = 0;
+    let courierId: string | undefined;
+    /**
+     * Constraint `orders_courier_required`: PICKED_UP/DELIVERED wajib punya kurir. Cukup satu user
+     * kurir di DB (tidak perlu login/disetujui) untuk pesanan seed.
+     */
+    const seedCourierId = async (prisma: PrismaService): Promise<string> => {
+      courierId ??= (
+        await prisma.user.create({
+          data: {
+            role: 'COURIER',
+            status: 'ACTIVE',
+            name: 'Kurir Uji Terlaris',
+            email: uniqueEmail('kurir-terlaris'),
+            passwordHash: 'tidak-dipakai-login',
+          },
+        })
+      ).id;
+      return courierId;
+    };
     const seedOrder = async (
       status: OrderStatus,
       deliveredAt: Date | null,
@@ -307,11 +326,13 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
     ) => {
       const prisma = ctx.app.get(PrismaService);
       const customer = await prisma.user.findUniqueOrThrow({ where: { email: customerEmail } });
+      const needsCourier = status === 'PICKED_UP' || status === 'DELIVERED';
       seq += 1;
       await prisma.order.create({
         data: {
           code: `BST-${Date.now().toString(36)}-${seq}`,
           customerId: customer.id,
+          courierId: needsCourier ? await seedCourierId(prisma) : null,
           shopId: shopIds.near,
           status,
           shopName: 'Bakmi Jaya Uji',

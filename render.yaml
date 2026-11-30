@@ -17,6 +17,15 @@ services:
     # Untuk saat ini GitHub, Neon & Render hanya memakai branch `dev`.
     branch: dev
     autoDeployTrigger: checksPass
+    # Commit yang hanya mengubah dokumen tidak memicu deploy (sama dengan paths-ignore di CI).
+    buildFilter:
+      ignoredPaths:
+        - '**/*.md'
+        - docs/**
+        - .env.example
+        - .editorconfig
+        - .gitattributes
+        - docker-compose.yml
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
