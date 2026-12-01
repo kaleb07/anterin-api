@@ -56,6 +56,45 @@ describe('opening-hours', () => {
     });
   });
 
+  describe('jam tutup 23:59 = sampai tengah malam', () => {
+    const allDay = [1, 2, 3, 4, 5, 6, 7].map((d) => ({
+      dayOfWeek: d,
+      openMinute: 0,
+      closeMinute: 23 * 60 + 59,
+    }));
+
+    it.each([
+      '2026-11-23T23:58:59',
+      '2026-11-23T23:59:00',
+      '2026-11-23T23:59:59',
+      '2026-11-24T00:00:00',
+    ])('00:00–23:59 setiap hari: %s tetap buka (tanpa celah semenit)', (at) => {
+      expect(computeOpenState(active, allDay, wib(at)).isOpen).toBe(true);
+    });
+
+    it('closesAt = 00.00 keesokan hari', () => {
+      expect(scheduleStatus(allDay, wib('2026-11-23T20:00')).closesAt).toEqual(
+        wib('2026-11-24T00:00'),
+      );
+    });
+
+    it('hanya Senin 08:00–23:59 → Selasa 00:00 tutup', () => {
+      const monday = [{ dayOfWeek: 1, openMinute: 480, closeMinute: 23 * 60 + 59 }];
+      expect(scheduleStatus(monday, wib('2026-11-23T23:59:30')).open).toBe(true);
+      expect(scheduleStatus(monday, wib('2026-11-24T00:00')).open).toBe(false);
+    });
+
+    it('libur Selasa tetap menutup Selasa 00:00 walau Senin buka sampai 23:59', () => {
+      const holidays: Holiday[] = [{ date: '2026-11-24', closeMinute: null }];
+      expect(computeOpenState(active, allDay, wib('2026-11-23T23:59:30'), holidays).isOpen).toBe(
+        true,
+      );
+      expect(computeOpenState(active, allDay, wib('2026-11-24T00:00'), holidays).reason).toBe(
+        'HOLIDAY',
+      );
+    });
+  });
+
   describe('nextOpening (layar 03b "Buka lagi besok pukul 08.00")', () => {
     it.each([
       ['2026-11-23T06:00', '2026-11-23T08:00'], // pagi, buka hari ini

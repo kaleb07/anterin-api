@@ -65,14 +65,21 @@ const MAX_LOOKAHEAD_DAYS = 400;
 
 const shiftDay = (isoDay: number, delta: number) => ((((isoDay - 1 + delta) % 7) + 7) % 7) + 1;
 
+/**
+ * Jam tutup 23:59 = sampai tengah malam (24.00). Input jam hanya sampai 23:59, jadi tanpa ini
+ * "00:00–23:59" (buka seharian) justru tutup semenit tiap malam (23.59–00.00 WIB).
+ */
+export const END_OF_DAY_MINUTE = 23 * 60 + 59;
+
 /** Shift jadwal yang dimulai pada hari (00:00 WIB = `midnightMs`). */
 function shiftOf(byDay: Map<number, DayHours>, midnightMs: number, isoDay: number): Span | null {
   const h = byDay.get(isoDay);
   if (!h) return null;
   const overnight = h.closeMinute < h.openMinute;
+  const closeMinute = h.closeMinute === END_OF_DAY_MINUTE ? 24 * 60 : h.closeMinute;
   return {
     start: midnightMs + h.openMinute * MINUTE_MS,
-    end: midnightMs + (overnight ? DAY_MS : 0) + h.closeMinute * MINUTE_MS,
+    end: midnightMs + (overnight ? DAY_MS : 0) + closeMinute * MINUTE_MS,
   };
 }
 
