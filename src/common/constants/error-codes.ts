@@ -160,6 +160,8 @@ export const ErrorCode = {
   AREA_OVERLAP: 'AREA_OVERLAP',
   /** 409 – area masih dipakai pesanan/kurir; nonaktifkan saja. details: { orders, parcels, couriers } */
   AREA_IN_USE: 'AREA_IN_USE',
+  /** 409 – daftar tunggu: titik sudah di dalam area aktif. details: { area: { id, name, city } } */
+  AREA_ALREADY_AVAILABLE: 'AREA_ALREADY_AVAILABLE',
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

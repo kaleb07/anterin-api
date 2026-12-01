@@ -8,6 +8,7 @@ import type { Prisma } from '@/infrastructure/prisma/generated/client';
 import { AuditService } from '@/modules/audit/audit.service';
 import { NotificationsService } from '@/modules/notifications/notifications.service';
 import { hhmm, parseHhmm } from './area-hours';
+import { AreaWaitlistService } from './area-waitlist.service';
 import { ServiceAreasService } from './service-areas.service';
 
 type Tx = Prisma.TransactionClient;
@@ -59,6 +60,7 @@ export class AreasAdminService {
     private readonly areas: ServiceAreasService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly waitlist: AreaWaitlistService,
   ) {}
 
   /** "Tidak tumpang tindih dengan area lain" & luas — dicek sebelum disimpan (editor A11b). */
@@ -192,6 +194,9 @@ export class AreasAdminService {
       return created.id;
     });
     await this.areas.invalidateCache();
+    // Daftar tunggu 01d: setelah commit, di latar belakang (gagal kirim tidak menggagalkan admin).
+    if (becameAvailable({ wasActive: false, active, polygonChanged: true }))
+      this.waitlist.notifyAreaAvailableInBackground(id);
     return this.detail(id);
   }
 
@@ -266,6 +271,8 @@ export class AreasAdminService {
     await this.areas.invalidateCache();
     // Phase 3: kurir dengan wilayah kerja ini diminta memilih wilayah lain.
     if (before.active && !active) await this.notifyCouriers(id, before.name);
+    if (becameAvailable({ wasActive: before.active, active, polygonChanged: !!normalized }))
+      this.waitlist.notifyAreaAvailableInBackground(id);
     return this.detail(id);
   }
 
@@ -413,6 +420,18 @@ export function normalizePolygon(polygon: GeoJsonPolygon): { geojson: string; po
     geojson: JSON.stringify({ type: 'Polygon', coordinates: [[...points, points[0]]] }),
     points: points.length,
   };
+}
+
+/**
+ * Area "baru tersedia" bagi daftar tunggu: aktif setelah disimpan DAN (sebelumnya nonaktif/baru
+ * atau batasnya berubah). Perubahan lain (nama, jam, tarif) tidak memicu notifikasi.
+ */
+export function becameAvailable(s: {
+  wasActive: boolean;
+  active: boolean;
+  polygonChanged: boolean;
+}): boolean {
+  return s.active && (!s.wasActive || s.polygonChanged);
 }
 
 function parseHours(h: AreaHoursInput) {

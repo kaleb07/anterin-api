@@ -66,6 +66,7 @@ model User {
   sentParcels        Parcel[]            @relation("SentParcels")
   courierParcels     Parcel[]            @relation("CourierParcels")
   dispatchOffers     DispatchOffer[]     @relation("CourierOffers")
+  areaWaitlist       AreaWaitlistEntry?
 
   @@index([role, status])
   @@map("users")
@@ -1490,6 +1491,26 @@ model TemplateVersion {
 }
 
 // ───────────────────────────── Area layanan configurable (Fase 10b) ─────────────────────────────
+
+/// Daftar tunggu area (01d "Kabari saya saat tersedia"): satu titik per pelanggan. Saat admin
+/// mengaktifkan/menggeser area yang memuat titik ini, pelanggan diberi notifikasi in-app
+/// `area.available` sekali (`notified_at`). Mendaftar ulang mengganti titik & mereset status.
+model AreaWaitlistEntry {
+  id         String                              @id @default(cuid())
+  userId     String                              @unique @map("user_id")
+  /// geometry (bukan geography) agar `ST_Contains(service_areas.polygon, location)` memakai GIST.
+  location   Unsupported("geometry(Point,4326)")
+  /// Label dari FE, mis. "Jatinangor, Sumedang".
+  label      String?
+  notifiedAt DateTime?                           @map("notified_at")
+  createdAt  DateTime                            @default(now()) @map("created_at")
+  updatedAt  DateTime                            @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([location], map: "area_waitlist_location_gist", type: Gist)
+  @@map("area_waitlist")
+}
 
 /// Jam operasional area (A11b). Tanpa baris = buka 24 jam. Menit sejak 00:00 WIB, buka < tutup.
 model ServiceAreaHours {
