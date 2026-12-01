@@ -4,6 +4,7 @@ import type { OrderStatus } from '@/infrastructure/prisma/generated/enums';
  * State machine pesanan makanan (task.md Fase 6) — murni, tanpa I/O.
  *
  * PENDING_MERCHANT → ACCEPTED → COOKING → READY → PICKED_UP → DELIVERED
+ * READY → PICKED_UP: warung "Serahkan ke kurir" (HAND_OVER) atau kurir "Ambil pesanan" (PICK_UP)
  * PENDING_MERCHANT → REJECTED (merchant)
  * PENDING_MERCHANT → AUTO_CANCELLED (5 menit tanpa respons)
  * PENDING_MERCHANT | ACCEPTED → CANCELLED_BY_CUSTOMER   ← hanya dua status ini
@@ -18,10 +19,14 @@ export type OrderAction =
   | 'START_COOKING'
   | 'MARK_READY'
   | 'HAND_OVER'
+  | 'PICK_UP'
   | 'DELIVER'
   /** Keputusan tiket kendala (A05). */
   | 'ADMIN_COMPLETE'
   | 'ADMIN_CANCEL';
+
+/** Tombol kurir (K02): transisi state machine + tahap "sudah tiba" (bukan transisi status). */
+export type CourierOrderAction = OrderAction | 'ARRIVED_PICKUP' | 'ARRIVED_DROP';
 
 interface Transition {
   from: readonly OrderStatus[];
@@ -42,6 +47,8 @@ export const TRANSITIONS: Record<OrderAction, Transition> = {
   MARK_READY: { from: ['COOKING'], to: 'READY', actor: 'MERCHANT' },
   /** Warung menyerahkan ke kurir (cocokkan kode pesanan). */
   HAND_OVER: { from: ['READY'], to: 'PICKED_UP', actor: 'MERCHANT' },
+  /** Kurir mengambil lewat aplikasi (cek semua item + foto bukti jemput). */
+  PICK_UP: { from: ['READY'], to: 'PICKED_UP', actor: 'COURIER' },
   DELIVER: { from: ['PICKED_UP'], to: 'DELIVERED', actor: 'COURIER' },
   /** "Selesaikan order": warung & kurir dibayar. */
   ADMIN_COMPLETE: { from: ['PICKED_UP'], to: 'DELIVERED', actor: 'ADMIN' },

@@ -36,6 +36,7 @@ import { CouriersModule } from '@/modules/couriers/couriers.module';
 import { AdminModule } from '@/modules/admin/admin.module';
 import { ChatModule } from '@/modules/chat/chat.module';
 import { TemplatesModule } from '@/modules/templates/templates.module';
+import { CourierJobsModule } from '@/modules/courier-jobs/courier-jobs.module';
 import { DispatchModule } from '@/modules/dispatch/dispatch.module';
 import { JobNotificationsModule } from '@/modules/notifications/job-notifications.module';
 import { NotificationsModule } from '@/modules/notifications/notifications.module';
@@ -115,6 +116,7 @@ import { BackgroundTasksDrain } from '@/common/background/background-tasks';
     TicketsModule,
     TrackingModule,
     DispatchModule,
+    CourierJobsModule,
     NotificationsModule,
     JobNotificationsModule,
     ChatModule,

@@ -22,8 +22,15 @@ import {
   ParcelStatus,
 } from '@/infrastructure/prisma/generated/enums';
 import { LatLngDto } from '@/modules/addresses/dto/address.dto';
-import { OrderCourierResponse, OrderEtaResponse } from '@/modules/orders/dto/order.dto';
-import type { ParcelAction } from '../parcel-rules';
+import { COURIER_STAGES, type CourierStage } from '@/common/types/courier-job';
+import {
+  CourierJobReviewResponse,
+  CourierProofResponse,
+  CourierTimelineStep,
+  OrderCourierResponse,
+  OrderEtaResponse,
+} from '@/modules/orders/dto/order.dto';
+import type { CourierParcelAction, ParcelAction } from '../parcel-rules';
 
 // ───────────── Input ─────────────
 
@@ -139,6 +146,11 @@ export class DeliverParcelDto {
   @ApiProperty({ example: '4827', description: 'PIN yang disebutkan penerima' })
   @Matches(/^\d{4}$/, { message: 'PIN 4 digit.' })
   pin!: string;
+
+  @ApiPropertyOptional({ description: 'publicId foto bukti serah terima (purpose DELIVERY_PROOF)' })
+  @IsOptional()
+  @IsString()
+  proofPublicId?: string;
 }
 
 export const COURIER_PARCEL_TABS = ['ACTIVE', 'DONE'] as const;
@@ -235,13 +247,13 @@ class ParcelBase {
   cancelReason!: ParcelCancelReason | null;
   @ApiProperty({ nullable: true, type: String }) cancelNote!: string | null;
   @ApiProperty({ nullable: true, type: Date }) cancelledAt!: Date | null;
-  @ApiProperty({ type: [ParcelTimelineStep] }) timeline!: ParcelTimelineStep[];
-  @ApiProperty() actions!: ParcelAction[];
   @ApiProperty() createdAt!: Date;
 }
 
 /** Pengirim (05d, 05f, 05i, 05k, 05l). */
 export class ParcelResponse extends ParcelBase {
+  @ApiProperty() actions!: ParcelAction[];
+  @ApiProperty({ type: [ParcelTimelineStep] }) timeline!: ParcelTimelineStep[];
   @ApiProperty({ example: 18000 }) baseFee!: number;
   @ApiProperty() weightFee!: number;
   @ApiProperty({ example: 18000, description: '"Ongkir (ditahan)"' }) total!: number;
@@ -271,11 +283,25 @@ export class ParcelResponse extends ParcelBase {
 
 /** Kurir (K02, K12, K13). PIN tidak pernah dikirim ke kurir. */
 export class CourierParcelResponse extends ParcelBase {
+  @ApiProperty({
+    description: 'PICK_UP → START_DELIVERY → ARRIVED_DROP → DELIVER (tidak ada saat PIN terkunci)',
+  })
+  actions!: CourierParcelAction[];
+  @ApiProperty({ enum: COURIER_STAGES }) stage!: CourierStage;
   @ApiProperty({ example: 18000 }) deliveryFee!: number;
   @ApiProperty({ example: 10 }) courierCutPct!: number;
-  @ApiProperty({ example: 16200, description: '"Pendapatanmu" (Rp0 bila dibatalkan pengirim)' })
+  @ApiProperty({ example: 16200, description: '"Pendapatanmu" (Rp0 bila kiriman dibatalkan)' })
   courierEarning!: number;
   @ApiProperty({ nullable: true, type: Date }) arrivedAtPickupAt!: Date | null;
+  @ApiProperty({ nullable: true, type: Date }) arrivedAtDropAt!: Date | null;
+  @ApiProperty({
+    type: [CourierTimelineStep],
+    description: 'Timeline dengan tempat (alamat singkat)',
+  })
+  timeline!: CourierTimelineStep[];
+  @ApiProperty({ type: [CourierProofResponse] }) proofs!: CourierProofResponse[];
+  @ApiProperty({ nullable: true, type: CourierJobReviewResponse })
+  review!: CourierJobReviewResponse | null;
   @ApiProperty({ description: 'Sisa percobaan PIN' }) pinAttemptsLeft!: number;
   @ApiProperty() pinLocked!: boolean;
 }

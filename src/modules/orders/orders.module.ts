@@ -7,6 +7,7 @@ import { PricingModule } from '@/modules/pricing/pricing.module';
 import { PromoRulesModule } from '@/modules/promos/promo-rules.module';
 import { ShopsModule } from '@/modules/shops/shops.module';
 import { NotificationsModule } from '@/modules/notifications/notifications.module';
+import { UploadsModule } from '@/modules/uploads/uploads.module';
 import { UsersModule } from '@/modules/users/users.module';
 import {
   CourierOrdersController,
@@ -29,6 +30,7 @@ import { SalesReportService } from './sales-report.service';
     UsersModule,
     PartnersModule,
     NotificationsModule,
+    UploadsModule,
   ],
   controllers: [
     CustomerOrdersController,

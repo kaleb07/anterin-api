@@ -12,7 +12,7 @@ import { LedgerService } from '@/modules/ledger/ledger.service';
 import { NotificationsService, rupiah } from '@/modules/notifications/notifications.service';
 import { PartnerApplicationsService } from '@/modules/partners/partner-applications.service';
 import { ShopsService } from '@/modules/shops/shops.service';
-import { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
+import { CourierAvailabilityService } from '@/modules/tracking/courier-availability.service';
 import { UsersService } from '@/modules/users/users.service';
 
 export interface AdjustBalanceInput {
@@ -33,7 +33,7 @@ export class AdminUsersService {
     private readonly ledger: LedgerService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
-    private readonly presence: CourierPresenceService,
+    private readonly availability: CourierAvailabilityService,
     private readonly shops: ShopsService,
     private readonly partners: PartnerApplicationsService,
   ) {}
@@ -133,7 +133,7 @@ export class AdminUsersService {
       );
     });
     await this.tokens.revokeAllSessions(id);
-    if (u.role === 'COURIER') await this.presence.goOffline(id);
+    if (u.role === 'COURIER') await this.availability.forceOffline(id);
     if (u.role === 'MERCHANT') await this.shops.setStatus(id, 'CLOSED').catch(() => undefined);
     return this.detail(id);
   }

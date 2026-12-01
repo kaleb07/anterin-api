@@ -1,7 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import type { Redis } from 'ioredis';
 import { JOB_STATUS_EVENT, type JobStatusEvent, type JobType } from '@/common/events/job-events';
+import type { CancelledBy, CourierStage } from '@/common/types/courier-job';
 import { haversineMeters } from '@/common/utils/geo';
 import { MapsService } from '@/infrastructure/maps/maps.service';
 import type { Parcel } from '@/infrastructure/prisma/generated/client';
@@ -9,10 +10,17 @@ import type { OrderStatus, ParcelStatus } from '@/infrastructure/prisma/generate
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
 import { WorkAreasService, type WorkAreaPresence } from '@/modules/couriers/work-areas.service';
-import { COURIER_ACTIVE_STATUSES } from '@/modules/orders/order-state-machine';
+import { courierStage, orderCancelledBy } from '@/modules/orders/order-presenter';
+import { CANCELLED_STATUSES, COURIER_ACTIVE_STATUSES } from '@/modules/orders/order-state-machine';
 import { type CourierJob, OrdersQueryService } from '@/modules/orders/orders-query.service';
 import type { PublicTrackingResponse } from '@/modules/parcels/dto/parcel.dto';
-import { PARCEL_COURIER_ACTIVE, publicLiveAllowed } from '@/modules/parcels/parcel-rules';
+import {
+  PARCEL_CANCELLED,
+  PARCEL_COURIER_ACTIVE,
+  parcelCancelledBy,
+  parcelCourierStage,
+  publicLiveAllowed,
+} from '@/modules/parcels/parcel-rules';
 import {
   type PublicLiveTracking,
   ParcelsQueryService,
@@ -85,6 +93,28 @@ export function isCourierActive(type: JobType, status: string): boolean {
     : PARCEL_COURIER_ACTIVE.includes(status as ParcelStatus);
 }
 
+/** Pekerjaan berstatus batal (makanan: ditolak/batal otomatis/pelanggan/admin; kiriman: + tanpa kurir). */
+export function isCancelledStatus(type: JobType, status: string): boolean {
+  return type === 'FOOD'
+    ? CANCELLED_STATUSES.includes(status as OrderStatus)
+    : PARCEL_CANCELLED.includes(status as ParcelStatus);
+}
+
+/** Socket `job:cancelled` ke kurir yang ditugaskan (K12). */
+export interface JobCancelledPayload {
+  type: JobType;
+  id: string;
+  code: string;
+  cancelledBy: CancelledBy;
+  /** Alasan terstruktur (OrderCancelReason / ParcelCancelReason), null bila tidak ada. */
+  reason: string | null;
+  /** Catatan bebas (alasan "Lainnya", alasan tolak, catatan admin). */
+  note: string | null;
+  at: string;
+  /** Tahap kurir sesaat sebelum dibatalkan. */
+  stageAtCancel: CourierStage;
+}
+
 export type IngestResult =
   | { ok: true; jobs: number; insideWorkArea: boolean | null }
   | { ok: false; reason: LocationRejectReason };
@@ -96,6 +126,8 @@ export type IngestResult =
  */
 @Injectable()
 export class TrackingService {
+  private readonly logger = new Logger(TrackingService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
@@ -246,8 +278,49 @@ export class TrackingService {
       await this.redis.del(`courier:jobs:${e.courierId}`);
       if (e.courierAssigned) {
         this.realtime.toUser(e.courierId, 'job:assigned', { type: e.type, id: e.id, code: e.code });
+      } else if (
+        isCancelledStatus(e.type, e.status) &&
+        !(e.prevStatus && isCancelledStatus(e.type, e.prevStatus))
+      ) {
+        try {
+          const payload = await this.cancelledPayload(e);
+          if (payload) this.realtime.toUser(e.courierId, 'job:cancelled', payload);
+        } catch (err) {
+          this.logger.warn(`job:cancelled ${e.type} ${e.code} gagal: ${String(err)}`);
+        }
       }
     }
+  }
+
+  /** Isi `job:cancelled`: siapa, alasan, catatan, dan tahap kurir sebelum batal. */
+  async cancelledPayload(e: JobStatusEvent): Promise<JobCancelledPayload | null> {
+    const prev = e.prevStatus ?? e.status;
+    if (e.type === 'FOOD') {
+      const o = await this.orders.getById(e.id).catch(() => null);
+      if (!o) return null;
+      return {
+        type: 'FOOD',
+        id: o.id,
+        code: o.code,
+        cancelledBy: orderCancelledBy(o.status),
+        reason: o.cancelReason,
+        note: o.cancelNote,
+        at: (o.cancelledAt ?? e.at).toISOString(),
+        stageAtCancel: courierStage({ ...o, status: prev as OrderStatus }),
+      };
+    }
+    const p = (await this.parcels.byIds([e.id]))[0];
+    if (!p) return null;
+    return {
+      type: 'PARCEL',
+      id: p.id,
+      code: p.code,
+      cancelledBy: parcelCancelledBy(p.status),
+      reason: p.cancelReason,
+      note: p.cancelNote,
+      at: (p.cancelledAt ?? e.at).toISOString(),
+      stageAtCancel: parcelCourierStage({ ...p, status: prev as ParcelStatus }),
+    };
   }
 
   async cleanupTripPoints(olderThan: Date): Promise<number> {

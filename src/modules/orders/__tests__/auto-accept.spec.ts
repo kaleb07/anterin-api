@@ -11,6 +11,7 @@ import type { QuoteService } from '@/modules/pricing/quote.service';
 import type { PromoRedemptionsService } from '@/modules/promos/promo-redemptions.service';
 import type { SettingsService } from '@/modules/settings/settings.service';
 import type { ShopsService } from '@/modules/shops/shops.service';
+import type { UploadsService } from '@/modules/uploads/uploads.service';
 import type { UsersService } from '@/modules/users/users.service';
 import { AUTO_ACCEPT_NOTE, type OrderJob, OrdersService } from '../orders.service';
 
@@ -58,6 +59,7 @@ function setup(cfg: { ownerId: string; prepMinutes: number } | null | Error) {
     { remove } as unknown as Queue<OrderJob>,
     { emitAsync: emit } as unknown as EventEmitter2,
     {} as NotificationsService,
+    {} as UploadsService,
   );
   return { svc, findFirst, updateMany, eventCreate, remove, emit };
 }

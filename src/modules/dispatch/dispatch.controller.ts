@@ -1,4 +1,13 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiNoContentResponse,
@@ -7,6 +16,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { CurrentUser, Roles } from '@/common/decorators';
+import { JsonNullInterceptor } from '@/common/interceptors/json-null.interceptor';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { PartnerActiveGuard } from '@/modules/partners/access/partner-active.guard';
@@ -23,10 +33,11 @@ export class CourierOffersController {
   constructor(private readonly dispatch: DispatchService) {}
 
   @Get('current')
+  @UseInterceptors(JsonNullInterceptor)
   @ApiOperation({
     summary: 'Tawaran yang sedang menunggu jawaban (K01 "Order baru")',
     description:
-      'Tawaran baru juga dikirim real-time lewat socket event `offer`. null bila tidak ada.',
+      'Tawaran baru juga dikirim real-time lewat socket event `offer`. JSON null bila tidak ada.',
   })
   @ApiOkResponse({ type: OfferResponse })
   current(@CurrentUser() u: AuthUser): Promise<OfferResponse | null> {
@@ -35,7 +46,9 @@ export class CourierOffersController {
 
   @Post(':id/accept')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: '"Terima order" — 409 OFFER_EXPIRED / OFFER_UNAVAILABLE' })
+  @ApiOperation({
+    summary: '"Terima order" — 409 OFFER_EXPIRED / OFFER_UNAVAILABLE / COURIER_OFFLINE',
+  })
   @ApiOkResponse({ type: AcceptOfferResponse })
   accept(
     @CurrentUser() u: AuthUser,

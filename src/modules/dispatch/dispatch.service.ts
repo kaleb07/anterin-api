@@ -13,13 +13,14 @@ import { QueueName } from '@/infrastructure/queue/queue.constants';
 import { WorkAreasService } from '@/modules/couriers/work-areas.service';
 import { OrdersQueryService } from '@/modules/orders/orders-query.service';
 import { OrdersService } from '@/modules/orders/orders.service';
+import { PARCEL_SIZES } from '@/modules/parcels/parcel-rules';
 import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
 import { ParcelsService } from '@/modules/parcels/parcels.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
 import { RealtimeService } from '@/infrastructure/realtime/realtime.service';
-import type { OfferResponse } from './dispatch.dto';
+import type { OfferItem, OfferParcelInfo, OfferResponse } from './dispatch.dto';
 
 /** Radius bertahap dari titik jemput (task.md Fase 8). */
 export const SEARCH_RADII_KM = [2, 4, 6] as const;
@@ -45,6 +46,10 @@ interface DispatchJob {
   distanceMeters: number;
   travelMinutes: number;
   itemCount: number | null;
+  /** Makanan: menu yang tidak dihapus. */
+  items: OfferItem[] | null;
+  /** Kirim barang: ukuran, berat, isi. */
+  parcel: OfferParcelInfo | null;
 }
 
 export interface DispatchJobData {
@@ -198,6 +203,14 @@ export class DispatchService {
     now: Date = new Date(),
   ): Promise<{ type: JobType; id: string; code: string }> {
     const offer = await this.ownedOffer(courierId, offerId);
+    // Mis. sudah offline otomatis (tidak aktif 2 menit) sebelum menekan "Terima order".
+    if (!(await this.presence.isOnline(courierId))) {
+      throw new AppException(
+        ErrorCode.COURIER_OFFLINE,
+        'Kamu sedang offline. Nyalakan online untuk menerima order.',
+        HttpStatus.CONFLICT,
+      );
+    }
     const claimed = await this.prisma.dispatchOffer.updateMany({
       where: { id: offerId, courierId, status: 'OFFERED', expiresAt: { gt: now } },
       data: { status: 'ACCEPTED', respondedAt: now },
@@ -318,6 +331,8 @@ export class DispatchService {
         distanceMeters: o.distanceMeters,
         travelMinutes: o.travelMinutes,
         itemCount: o.items.filter((i) => !i.removedAt).reduce((s, i) => s + i.qty, 0),
+        items: o.items.filter((i) => !i.removedAt).map((i) => ({ name: i.name, qty: i.qty })),
+        parcel: null,
       };
     }
     const p = (await this.parcelsQuery.byIds([id]))[0];
@@ -334,6 +349,13 @@ export class DispatchService {
       distanceMeters: p.distanceMeters,
       travelMinutes: p.travelMinutes,
       itemCount: null,
+      items: null,
+      parcel: {
+        size: p.size,
+        sizeLabel: PARCEL_SIZES[p.size].label,
+        weightKg: p.weightGrams / 1000,
+        goodsType: p.goodsType,
+      },
     };
   }
 
@@ -350,9 +372,17 @@ export class DispatchService {
         name: job.pickup.name,
         address: job.pickup.address,
         distanceMeters: offer.distanceMeters,
+        location: { lat: job.pickup.lat, lng: job.pickup.lng },
       },
-      drop: { address: job.drop.address, distanceMeters: job.distanceMeters },
+      drop: {
+        address: job.drop.address,
+        distanceMeters: job.distanceMeters,
+        location: { lat: job.drop.lat, lng: job.drop.lng },
+      },
       itemCount: job.itemCount,
+      // Tambahan (additive): hanya ada sesuai jenis pekerjaan.
+      ...(job.items && { items: job.items }),
+      ...(job.parcel && { parcel: job.parcel }),
       earning: job.courierEarning,
       totalDistanceKm: Math.round(totalMeters / 100) / 10,
       // Ke titik jemput (~22 km/jam) + perjalanan antar.

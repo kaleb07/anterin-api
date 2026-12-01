@@ -29,8 +29,10 @@ import {
   AcceptOrderDto,
   CancelOrderDto,
   CheckoutDto,
+  CourierDeliverOrderDto,
   CourierOrderResponse,
   CourierOrdersQueryDto,
+  CourierPickupOrderDto,
   CustomerOrdersQueryDto,
   MerchantOrderResponse,
   MerchantOrdersOverview,
@@ -261,22 +263,74 @@ export class CourierOrdersController {
   }
 
   @Get(':id')
+  @ApiOperation({
+    summary: 'Detail (K02, K04) — tahap, timeline, foto bukti, ulasan',
+    description:
+      'Juga untuk pesanan yang dibatalkan setelah kurir ditugaskan (pendapatan Rp0, stage CANCELLED).',
+  })
   @ApiOkResponse({ type: CourierOrderResponse })
   get(@CurrentUser() u: AuthUser, @Param('id', CUID) id: string): Promise<CourierOrderResponse> {
     return this.query.getForCourier(u.id, id);
+  }
+
+  @Post(':id/arrived-pickup')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: '"Saya sudah di warung" — catat waktu tiba (idempoten)',
+    description: 'Saat ACCEPTED/COOKING/READY; selain itu 409 ORDER_INVALID_TRANSITION {status}.',
+  })
+  @ApiNoContentResponse()
+  async arrivedPickup(@CurrentUser() u: AuthUser, @Param('id', CUID) id: string): Promise<void> {
+    await this.orders.courierArrivedPickup(this.query.courier(u.id), id);
+  }
+
+  @Post(':id/pickup')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: '"Ambil pesanan" — cek semua item + foto bukti jemput (purpose PICKUP_PROOF)',
+    description:
+      'Hanya saat READY (warung menandai siap) → PICKED_UP, sama dengan "Serahkan ke kurir" warung. ' +
+      '409 ORDER_INVALID_TRANSITION {status}; 400 VALIDATION_ERROR (checkedItemIds ≠ semua item aktif); 400 UPLOAD_INVALID.',
+  })
+  @ApiOkResponse({ type: CourierOrderResponse })
+  async pickup(
+    @CurrentUser() u: AuthUser,
+    @Param('id', CUID) id: string,
+    @Body() dto: CourierPickupOrderDto,
+  ): Promise<CourierOrderResponse> {
+    await this.orders.courierPickUp(
+      this.query.courier(u.id),
+      id,
+      dto.proofPublicId,
+      dto.checkedItemIds,
+    );
+    return this.query.getForCourier(u.id, id);
+  }
+
+  @Post(':id/arrived-drop')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: '"Saya sudah di tujuan" — catat waktu tiba (idempoten)',
+    description: 'Hanya saat PICKED_UP; selain itu 409 ORDER_INVALID_TRANSITION {status}.',
+  })
+  @ApiNoContentResponse()
+  async arrivedDrop(@CurrentUser() u: AuthUser, @Param('id', CUID) id: string): Promise<void> {
+    await this.orders.courierArrivedDrop(this.query.courier(u.id), id);
   }
 
   @Post(':id/deliver')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: '"Serahkan" ke pelanggan → selesai; saldo dibagi ke warung, kurir, komisi',
+    description: 'Foto bukti serah terima opsional (purpose DELIVERY_PROOF) → 400 UPLOAD_INVALID.',
   })
   @ApiOkResponse({ type: CourierOrderResponse })
   async deliver(
     @CurrentUser() u: AuthUser,
     @Param('id', CUID) id: string,
+    @Body() dto: CourierDeliverOrderDto,
   ): Promise<CourierOrderResponse> {
-    await this.orders.deliver(this.query.courier(u.id), id);
+    await this.orders.deliver(this.query.courier(u.id), id, dto.proofPublicId);
     return this.query.getForCourier(u.id, id);
   }
 }

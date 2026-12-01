@@ -6,6 +6,7 @@ import { ChatModule } from '@/modules/chat/chat.module';
 import { CouriersModule } from '@/modules/couriers/couriers.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
 import { ParcelsModule } from '@/modules/parcels/parcels.module';
+import { CourierAvailabilityService } from './courier-availability.service';
 import { CourierPresenceService } from './courier-presence.service';
 import { CourierStatusController } from './courier-status.controller';
 import { PublicTrackingController } from './public-tracking.controller';
@@ -23,7 +24,13 @@ import { TrackingService } from './tracking.service';
     ParcelsModule,
   ],
   controllers: [CourierStatusController, PublicTrackingController],
-  providers: [CourierPresenceService, TrackingService, TrackingGateway, TrackingProcessor],
-  exports: [CourierPresenceService, TrackingService],
+  providers: [
+    CourierPresenceService,
+    CourierAvailabilityService,
+    TrackingService,
+    TrackingGateway,
+    TrackingProcessor,
+  ],
+  exports: [CourierPresenceService, CourierAvailabilityService, TrackingService],
 })
 export class TrackingModule {}

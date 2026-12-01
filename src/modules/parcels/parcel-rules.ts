@@ -1,3 +1,4 @@
+import type { CancelledBy, CourierStage } from '@/common/types/courier-job';
 import type { ParcelStatus } from '@/infrastructure/prisma/generated/enums';
 import type { LineInput } from '@/modules/ledger/ledger-rules';
 import {
@@ -84,6 +85,46 @@ export const PARCEL_CANCELLED: readonly ParcelStatus[] = [
   'CANCELLED_BY_CUSTOMER',
   'CANCELLED_BY_ADMIN',
 ];
+
+// ───────────── Tahap kurir (K13) ─────────────
+
+/** Tombol kurir kirim barang: transisi state machine + "Saya sudah di tujuan". */
+export type CourierParcelAction = ParcelAction | 'ARRIVED_DROP';
+
+type StageParcel = {
+  status: ParcelStatus;
+  arrivedAtPickupAt: Date | null;
+  arrivedAtDropAt: Date | null;
+};
+
+/**
+ * Menuju jemput (ASSIGNED) → di lokasi jemput (sudah "tiba") → paket dibawa (PICKED_UP, tombol
+ * "Antar"; IN_TRANSIT) → di tujuan (sudah "tiba", serahkan dengan PIN) → selesai / batal.
+ */
+export function parcelCourierStage(p: StageParcel): CourierStage {
+  if (PARCEL_CANCELLED.includes(p.status)) return 'CANCELLED';
+  switch (p.status) {
+    case 'DELIVERED':
+      return 'DONE';
+    case 'PICKED_UP':
+    case 'IN_TRANSIT':
+      return p.arrivedAtDropAt ? 'AT_DROP' : 'TO_DROP';
+    default:
+      return p.arrivedAtPickupAt ? 'AT_PICKUP' : 'TO_PICKUP';
+  }
+}
+
+/** Siapa yang membatalkan kiriman (socket `job:cancelled`). */
+export function parcelCancelledBy(status: ParcelStatus): CancelledBy {
+  switch (status) {
+    case 'CANCELLED_BY_CUSTOMER':
+      return 'SENDER';
+    case 'CANCELLED_BY_ADMIN':
+      return 'ADMIN';
+    default:
+      return 'SYSTEM';
+  }
+}
 
 export class IllegalParcelTransitionError extends Error {
   constructor(

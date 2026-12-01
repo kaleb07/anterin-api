@@ -77,7 +77,8 @@ const userOf = (socket: Socket): AuthUser => (socket.data as { user: AuthUser })
  * Socket.IO `/tracking` (task.md Fase 8). Token akses wajib di handshake (`auth.token`).
  * - semua: `subscribe {type, id}` → room `job:<type>:<id>` (hanya pelanggan/warung/kurir pesanan itu)
  * - kurir: `location:update {lat,lng,heading,speed,ts}` (≥4 dtk, lompatan tidak wajar ditolak)
- * - server → room: `location`, `status`, `eta`; server → kurir: `offer`, `offer:closed`, `work-area`, `job:assigned`
+ * - server → room: `location`, `status`, `eta`; server → kurir: `offer`, `offer:closed`, `work-area`,
+ *   `job:assigned`, `job:cancelled`, `courier:status`
  */
 @WebSocketGateway({ namespace: '/tracking' })
 export class TrackingGateway implements OnGatewayInit {

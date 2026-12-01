@@ -1,9 +1,15 @@
 import { Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { type Paginated, paginate } from '@/common/dto/pagination.dto';
+import { type CourierJobRef, shortAddress } from '@/common/types/courier-job';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Parcel, Prisma, UploadedAsset } from '@/infrastructure/prisma/generated/client';
 import type { ParcelGoodsType, ParcelStatus } from '@/infrastructure/prisma/generated/enums';
-import type { OrderCourierResponse, OrderEtaResponse } from '@/modules/orders/dto/order.dto';
+import { courierProofs, courierReviews } from '@/modules/orders/courier-job-extras';
+import type {
+  CourierTimelineStep,
+  OrderCourierResponse,
+  OrderEtaResponse,
+} from '@/modules/orders/dto/order.dto';
 import { ETA_WINDOW_MINUTES, shortName } from '@/modules/orders/order-presenter';
 import type { CourierJob } from '@/modules/orders/orders-query.service';
 import { PartnerApplicationsService } from '@/modules/partners/partner-applications.service';
@@ -19,6 +25,7 @@ import type {
   PublicTrackingResponse,
 } from './dto/parcel.dto';
 import {
+  type CourierParcelAction,
   type ParcelActor,
   PARCEL_ACTIVE,
   PARCEL_CANCELLED,
@@ -26,11 +33,16 @@ import {
   PARCEL_SIZES,
   PIN_MAX_ATTEMPTS,
   parcelActions,
+  parcelCourierStage,
 } from './parcel-rules';
 import { type ParcelActorRef, ParcelsService } from './parcels.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 
-type ParcelWithProof = Parcel & { pickupProof: UploadedAsset | null };
+type ParcelWithProof = Parcel & {
+  pickupProof: UploadedAsset | null;
+  deliveryProof: UploadedAsset | null;
+};
+const withProofs = { pickupProof: true, deliveryProof: true } satisfies Prisma.ParcelInclude;
 
 /** Bagian live halaman lacak publik — diisi TrackingService (Redis), sudah difilter privasi. */
 export type PublicLiveTracking = Pick<
@@ -68,6 +80,11 @@ const COURIER_TAB: Record<(typeof COURIER_PARCEL_TABS)[number], ParcelStatus[]> 
   ACTIVE: [...PARCEL_COURIER_ACTIVE],
   DONE: ['DELIVERED', 'CANCELLED_BY_CUSTOMER'],
 };
+
+/** "Ke titik jemput" dst. — label status untuk kurir (riwayat gabungan K04). */
+export function courierParcelStatusLabel(status: ParcelStatus): string {
+  return COURIER_LABEL[status];
+}
 
 /** Bacaan kiriman per peran + halaman lacak publik. */
 @Injectable()
@@ -160,38 +177,52 @@ export class ParcelsQueryService implements OnModuleInit {
     const [rows, total] = await Promise.all([
       this.prisma.parcel.findMany({
         where,
-        include: { pickupProof: true },
+        include: withProofs,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: q.skip,
         take: q.limit,
       }),
       this.prisma.parcel.count({ where }),
     ]);
-    return paginate(
-      rows.map((p) => this.toCourier(p)),
-      total,
-      q,
-    );
+    return paginate(await this.toCourier(rows), total, q);
   }
 
+  /** Juga kiriman yang dibatalkan setelah kurir ini ditugaskan (K12). */
   async getForCourier(userId: string, id: string): Promise<CourierParcelResponse> {
-    return this.toCourier(await this.load(this.courier(userId).scope, id));
+    return (await this.toCourier([await this.load(this.courier(userId).scope, id)]))[0];
   }
 
-  toCourier(p: Parcel): CourierParcelResponse {
-    return {
-      ...this.base(p, 'COURIER'),
-      // Kurir hanya melihat nama singkat pengirim/penerima.
-      pickup: { ...this.base(p, 'COURIER').pickup, name: shortName(p.senderName) },
-      drop: { ...this.base(p, 'COURIER').drop, name: shortName(p.receiverName) },
-      deliveryFee: p.total,
-      courierCutPct: p.courierCutPct,
-      // K12: dibatalkan pengirim → pendapatan Rp0.
-      courierEarning: p.status === 'CANCELLED_BY_CUSTOMER' ? 0 : p.courierEarning,
-      arrivedAtPickupAt: p.arrivedAtPickupAt,
-      pinAttemptsLeft: PIN_MAX_ATTEMPTS - p.pinAttempts,
-      pinLocked: p.pinLockedAt !== null,
-    };
+  async toCourier(rows: ParcelWithProof[]): Promise<CourierParcelResponse[]> {
+    const reviews = await courierReviews(
+      this.prisma,
+      'PARCEL',
+      rows.map((r) => r.id),
+    );
+    return rows.map((p) => {
+      const base = this.base(p, 'COURIER');
+      return {
+        ...base,
+        actions: courierParcelActions(base.actions, p),
+        stage: parcelCourierStage(p),
+        // Kurir hanya melihat nama singkat pengirim/penerima.
+        pickup: { ...base.pickup, name: shortName(p.senderName) },
+        drop: { ...base.drop, name: shortName(p.receiverName) },
+        deliveryFee: p.total,
+        courierCutPct: p.courierCutPct,
+        // K12: dibatalkan (pengirim/admin/tanpa kurir) → pendapatan Rp0.
+        courierEarning: PARCEL_CANCELLED.includes(p.status) ? 0 : p.courierEarning,
+        arrivedAtPickupAt: p.arrivedAtPickupAt,
+        arrivedAtDropAt: p.arrivedAtDropAt,
+        timeline: courierTimeline(p),
+        proofs: courierProofs(this.uploads, [
+          { kind: 'PICKUP', asset: p.pickupProof, at: p.pickedUpAt },
+          { kind: 'DELIVERY', asset: p.deliveryProof, at: p.deliveredAt },
+        ]),
+        review: reviews.get(p.id) ?? null,
+        pinAttemptsLeft: PIN_MAX_ATTEMPTS - p.pinAttempts,
+        pinLocked: p.pinLockedAt !== null,
+      };
+    });
   }
 
   // ───────────── Publik (penerima) ─────────────
@@ -261,6 +292,31 @@ export class ParcelsQueryService implements OnModuleInit {
     return new Set(rows.map((r) => r.courierId!));
   }
 
+  /** Kiriman aktif kurir (paling awal ditugaskan), atau null. */
+  async currentForCourier(courierId: string): Promise<CourierJobRef | null> {
+    const p = await this.prisma.parcel.findFirst({
+      where: { courierId, status: { in: [...PARCEL_COURIER_ACTIVE] } },
+      orderBy: [{ assignedAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        code: true,
+        status: true,
+        assignedAt: true,
+        arrivedAtPickupAt: true,
+        arrivedAtDropAt: true,
+      },
+    });
+    if (!p) return null;
+    return {
+      type: 'PARCEL',
+      id: p.id,
+      code: p.code,
+      status: p.status,
+      stage: parcelCourierStage(p),
+      assignedAt: p.assignedAt,
+    };
+  }
+
   /** Kiriman yang sedang dijemput/diantar kurir. */
   async activeForCourier(courierId: string): Promise<CourierJob[]> {
     const rows = await this.prisma.parcel.findMany({
@@ -297,7 +353,7 @@ export class ParcelsQueryService implements OnModuleInit {
   private async load(scope: Prisma.ParcelWhereInput, id: string): Promise<ParcelWithProof> {
     const p = await this.prisma.parcel.findFirst({
       where: { AND: [scope, { id }] },
-      include: { pickupProof: true },
+      include: withProofs,
     });
     if (!p) throw new NotFoundException();
     return p;
@@ -378,6 +434,31 @@ function timeline(p: Parcel): ParcelTimelineStep[] {
     ...steps.filter((s) => s.at !== null),
     { step: 'CANCELLED', label: SENDER_LABEL[p.status], at: p.cancelledAt },
   ];
+}
+
+/** Timeline kurir: sama dengan pengirim + tempat (alamat jemput/tujuan singkat). */
+function courierTimeline(p: Parcel): CourierTimelineStep[] {
+  const pickup = shortAddress(p.pickupAddress);
+  const drop = shortAddress(p.dropAddress);
+  const place: Record<string, string | null> = {
+    PICKED_UP: pickup,
+    IN_TRANSIT: drop,
+    DELIVERED: drop,
+  };
+  return timeline(p).map((s) => ({ ...s, place: place[s.step] ?? null }));
+}
+
+/** Tombol kurir: aksi state machine + "Saya sudah di tujuan" sebelum "Serahkan (PIN)" (tidak saat PIN terkunci). */
+function courierParcelActions(
+  base: ReturnType<typeof parcelActions>,
+  p: Pick<Parcel, 'status' | 'arrivedAtDropAt' | 'pinLockedAt'>,
+): CourierParcelAction[] {
+  const actions: CourierParcelAction[] = base.filter((a) => a !== 'DELIVER');
+  if (p.status === 'IN_TRANSIT' && !p.arrivedAtDropAt && !p.pinLockedAt) {
+    actions.push('ARRIVED_DROP');
+  }
+  if (base.includes('DELIVER')) actions.push('DELIVER');
+  return actions;
 }
 
 /** Estimasi tiba setelah paket dijemput (sebelumnya bergantung dispatch Fase 8). */

@@ -24,6 +24,7 @@ describe('order state machine', () => {
     ['ACCEPTED', 'START_COOKING', 'MERCHANT', 'COOKING'],
     ['COOKING', 'MARK_READY', 'MERCHANT', 'READY'],
     ['READY', 'HAND_OVER', 'MERCHANT', 'PICKED_UP'],
+    ['READY', 'PICK_UP', 'COURIER', 'PICKED_UP'],
     ['PICKED_UP', 'DELIVER', 'COURIER', 'DELIVERED'],
   ])('%s --%s(%s)--> %s', (from, action, actor, to) => {
     expect(nextStatus(from, action, actor)).toBe(to);
@@ -75,7 +76,7 @@ describe('order state machine', () => {
         }
       }
     }
-    expect(legal).toBe(15);
+    expect(legal).toBe(16);
   });
 
   it('availableActions untuk tombol FE', () => {
@@ -83,5 +84,7 @@ describe('order state machine', () => {
     expect(availableActions('ACCEPTED', 'CUSTOMER')).toEqual(['CANCEL']);
     expect(availableActions('COOKING', 'CUSTOMER')).toEqual([]);
     expect(availableActions('PICKED_UP', 'COURIER')).toEqual(['DELIVER']);
+    expect(availableActions('READY', 'COURIER')).toEqual(['PICK_UP']);
+    expect(availableActions('READY', 'MERCHANT')).toEqual(['HAND_OVER']);
   });
 });

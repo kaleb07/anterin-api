@@ -18,8 +18,10 @@ import { type AreaReason, areaError } from '@/modules/service-areas/service-area
 import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { NotificationsService, rupiah } from '@/modules/notifications/notifications.service';
+import { UploadsService } from '@/modules/uploads/uploads.service';
 import { UsersService } from '@/modules/users/users.service';
 import type { CheckoutDto } from './dto/order.dto';
+import { ARRIVE_PICKUP_STATUSES } from './order-presenter';
 import { settlementLines, splitOrder } from './order-settlement';
 import {
   type OrderAction,
@@ -80,6 +82,7 @@ export class OrdersService {
     @InjectQueue(QueueName.ORDERS) private readonly queue: Queue<OrderJob>,
     private readonly events: EventEmitter2,
     private readonly notifications: NotificationsService,
+    private readonly uploads: UploadsService,
   ) {}
 
   // ───────────── Checkout (04b) ─────────────
@@ -342,8 +345,78 @@ export class OrdersService {
     return this.transition(actor, id, 'HAND_OVER');
   }
 
-  deliver(actor: ActorRef, id: string): Promise<Order> {
-    return this.transition(actor, id, 'DELIVER');
+  /**
+   * "Serahkan" (K02). Foto bukti serah terima opsional (DELIVERY_PROOF, privat) — status dicek dulu
+   * agar pesanan yang sudah batal menjawab 409, bukan error unggahan.
+   */
+  async deliver(actor: ActorRef, id: string, proofPublicId?: string): Promise<Order> {
+    if (!proofPublicId) return this.transition(actor, id, 'DELIVER');
+    await this.assertCanTransition(actor, id, 'DELIVER');
+    const proof = await this.uploads.verify(actor.userId!, 'DELIVERY_PROOF', proofPublicId);
+    return this.transition(
+      actor,
+      id,
+      'DELIVER',
+      { deliveryProofAssetId: proof.asset.id },
+      undefined,
+      async (tx) => {
+        await this.uploads.markAttached(proof.asset, proof.resource, tx);
+      },
+    );
+  }
+
+  // ───────────── Tahap kurir (K02) ─────────────
+
+  /** "Saya sudah di warung" — hanya mencatat waktu (idempoten), status tidak berubah. */
+  async courierArrivedPickup(actor: ActorRef, id: string, now: Date = new Date()): Promise<void> {
+    await this.markArrival(actor, id, ARRIVE_PICKUP_STATUSES, 'courierArrivedPickupAt', now);
+  }
+
+  /** "Saya sudah di tujuan" — hanya saat pesanan dibawa (PICKED_UP), idempoten. */
+  async courierArrivedDrop(actor: ActorRef, id: string, now: Date = new Date()): Promise<void> {
+    await this.markArrival(actor, id, ['PICKED_UP'], 'courierArrivedDropAt', now);
+  }
+
+  /**
+   * "Ambil pesanan" lewat aplikasi kurir: READY → PICKED_UP lewat jalur yang sama dengan tombol
+   * warung "Serahkan ke kurir" (state machine, jejak, event & notifikasi). Kurir wajib mencentang
+   * SEMUA item yang tidak dihapus dan mengunggah foto bukti jemput (PICKUP_PROOF, privat).
+   */
+  async courierPickUp(
+    actor: ActorRef,
+    id: string,
+    proofPublicId: string,
+    checkedItemIds: string[],
+  ): Promise<Order> {
+    const order = await this.assertCanTransition(actor, id, 'PICK_UP');
+    const active = await this.prisma.orderItem.findMany({
+      where: { orderId: id, removedAt: null },
+      select: { id: true },
+    });
+    const checked = new Set(checkedItemIds);
+    if (
+      checked.size !== checkedItemIds.length ||
+      checked.size !== active.length ||
+      active.some((i) => !checked.has(i.id))
+    ) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        'Data yang dikirim tidak valid.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'checkedItemIds', messages: ['Cek semua item sebelum mengambil pesanan.'] }],
+      );
+    }
+    const proof = await this.uploads.verify(actor.userId!, 'PICKUP_PROOF', proofPublicId);
+    return this.transition(
+      actor,
+      order.id,
+      'PICK_UP',
+      { pickedItemsChecked: true, pickupProofAssetId: proof.asset.id },
+      undefined,
+      async (tx) => {
+        await this.uploads.markAttached(proof.asset, proof.resource, tx);
+      },
+    );
   }
 
   /** Keputusan tiket: "Selesaikan order" — warung & kurir dibayar (hanya setelah diambil kurir). */
@@ -576,13 +649,49 @@ export class OrdersService {
     }
   }
 
+  /** Cek kepemilikan (404) & tabel transisi (409) tanpa menulis — sebelum verifikasi unggahan. */
+  private async assertCanTransition(
+    actor: ActorRef,
+    id: string,
+    action: OrderAction,
+  ): Promise<Order> {
+    const order = await this.prisma.order.findFirst({ where: { AND: [actor.scope, { id }] } });
+    if (!order) throw new NotFoundException();
+    try {
+      nextStatus(order.status, action, actor.role);
+    } catch (err) {
+      if (err instanceof IllegalTransitionError) throw this.invalid(order.status);
+      throw err;
+    }
+    return order;
+  }
+
+  /** Catat waktu tiba (idempoten): 404 bila bukan pesanan aktor, 409 bila status tidak sesuai. */
+  private async markArrival(
+    actor: ActorRef,
+    id: string,
+    statuses: readonly OrderStatus[],
+    field: 'courierArrivedPickupAt' | 'courierArrivedDropAt',
+    now: Date,
+  ): Promise<void> {
+    const r = await this.prisma.order.updateMany({
+      where: { AND: [actor.scope, { id, status: { in: [...statuses] }, [field]: null }] },
+      data: { [field]: now },
+    });
+    if (r.count === 1) return;
+    const order = await this.prisma.order.findFirst({ where: { AND: [actor.scope, { id }] } });
+    if (!order) throw new NotFoundException();
+    if (!statuses.includes(order.status)) throw this.invalid(order.status);
+  }
+
   /** Inti semua transisi: cek kepemilikan (404), tabel transisi (409), update bersyarat + ledger + jejak. */
   private async transition(
     actor: ActorRef,
     id: string,
     action: OrderAction,
-    data: Prisma.OrderUpdateManyMutationInput = {},
+    data: Prisma.OrderUncheckedUpdateManyInput = {},
     note?: string,
+    inTx?: (tx: Tx) => Promise<void>,
   ): Promise<Order> {
     const order = await this.prisma.order.findFirst({ where: { AND: [actor.scope, { id }] } });
     if (!order) throw new NotFoundException();
@@ -628,6 +737,7 @@ export class OrdersService {
           note: note ?? null,
         },
       });
+      if (inTx) await inTx(tx);
       if (REFUND_ACTIONS.has(action)) await this.refund(tx, order, actor.userId);
       if (action === 'DELIVER' || action === 'ADMIN_COMPLETE') {
         await this.settle(tx, order, actor.userId);

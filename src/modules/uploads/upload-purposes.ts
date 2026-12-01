@@ -37,7 +37,10 @@ export const PURPOSE_RULES: Record<UploadPurpose, PurposeRule> = {
     delivery: 'authenticated',
     formats: IMAGES,
   },
+  /** Foto bukti jemput kurir (kirim barang & makanan). */
   PICKUP_PROOF: { roles: [UserRole.COURIER], delivery: 'authenticated', formats: IMAGES },
+  /** Foto bukti serah terima kurir (opsional, makanan & kirim barang). */
+  DELIVERY_PROOF: { roles: [UserRole.COURIER], delivery: 'authenticated', formats: IMAGES },
   /** Bukti transfer penarikan dari admin (A04), dikirim ke mitra. */
   TRANSFER_PROOF: { roles: [UserRole.ADMIN], delivery: 'authenticated', formats: IMAGES_AND_PDF },
 };

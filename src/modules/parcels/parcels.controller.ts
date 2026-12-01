@@ -146,7 +146,11 @@ export class CourierParcelsController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Detail (K13, K12) — PIN tidak pernah ditampilkan ke kurir' })
+  @ApiOperation({
+    summary: 'Detail (K13, K12) — PIN tidak pernah ditampilkan ke kurir',
+    description:
+      'Tahap, timeline dengan tempat, foto bukti, ulasan. Juga untuk kiriman yang dibatalkan setelah kurir ditugaskan.',
+  })
   @ApiOkResponse({ type: CourierParcelResponse })
   get(@CurrentUser() u: AuthUser, @Param('id', CUID) id: string): Promise<CourierParcelResponse> {
     return this.query.getForCourier(u.id, id);
@@ -185,12 +189,24 @@ export class CourierParcelsController {
     return this.query.getForCourier(u.id, id);
   }
 
+  @Post(':id/arrived-drop')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: '"Saya sudah di lokasi tujuan" — catat waktu tiba (idempoten)',
+    description: 'Hanya saat IN_TRANSIT; selain itu 409 PARCEL_INVALID_TRANSITION {status}.',
+  })
+  @ApiNoContentResponse()
+  async arrivedDrop(@CurrentUser() u: AuthUser, @Param('id', CUID) id: string): Promise<void> {
+    await this.parcels.arrivedAtDrop(this.query.courier(u.id), id);
+  }
+
   @Post(':id/deliver')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: '"Serahkan (PIN)" — selesai bila PIN cocok',
     description:
-      '400 PARCEL_PIN_INVALID {remainingAttempts}; salah ke-5 → 423 PARCEL_PIN_LOCKED {ticketCode} (tiket admin otomatis).',
+      '400 PARCEL_PIN_INVALID {remainingAttempts}; salah ke-5 → 423 PARCEL_PIN_LOCKED {ticketCode} (tiket admin otomatis). ' +
+      'Foto bukti serah terima opsional (purpose DELIVERY_PROOF) → 400 UPLOAD_INVALID.',
   })
   @ApiOkResponse({ type: CourierParcelResponse })
   async deliver(
@@ -198,7 +214,7 @@ export class CourierParcelsController {
     @Param('id', CUID) id: string,
     @Body() dto: DeliverParcelDto,
   ): Promise<CourierParcelResponse> {
-    await this.parcels.deliver(this.query.courier(u.id), id, dto.pin);
+    await this.parcels.deliver(this.query.courier(u.id), id, dto.pin, dto.proofPublicId);
     return this.query.getForCourier(u.id, id);
   }
 }

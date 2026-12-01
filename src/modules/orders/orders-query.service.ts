@@ -1,11 +1,13 @@
 import { Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { type Paginated, paginate } from '@/common/dto/pagination.dto';
+import type { CourierJobRef } from '@/common/types/courier-job';
 import { wibParts } from '@/common/utils/wib';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Order, OrderItem, Prisma } from '@/infrastructure/prisma/generated/client';
 import type { OrderStatus } from '@/infrastructure/prisma/generated/enums';
 import { PartnerApplicationsService } from '@/modules/partners/partner-applications.service';
 import { ShopsService } from '@/modules/shops/shops.service';
+import { UploadsService } from '@/modules/uploads/uploads.service';
 import { AccountDeletionRegistry } from '@/modules/users/account-deletion.registry';
 import { UsersService } from '@/modules/users/users.service';
 import type {
@@ -19,7 +21,16 @@ import type {
   OrderDeliveryResponse,
   OrderResponse,
 } from './dto/order.dto';
-import { baseResponse, estimateArrival, shortName, timeline } from './order-presenter';
+import { courierProofs, courierReviews } from './courier-job-extras';
+import {
+  baseResponse,
+  courierActions,
+  courierStage,
+  courierTimeline,
+  estimateArrival,
+  shortName,
+  timeline,
+} from './order-presenter';
 import {
   ACTIVE_STATUSES,
   CANCELLED_STATUSES,
@@ -70,6 +81,7 @@ export class OrdersQueryService implements OnModuleInit {
     private readonly users: UsersService,
     private readonly partners: PartnerApplicationsService,
     private readonly deletion: AccountDeletionRegistry,
+    private readonly uploads: UploadsService,
   ) {}
 
   onModuleInit(): void {
@@ -269,19 +281,56 @@ export class OrdersQueryService implements OnModuleInit {
     return (await this.toCourier([await this.getScoped(this.courier(userId), id)]))[0];
   }
 
+  /**
+   * Kurir (K02/K04): tahap, tombol tahap, timeline dengan tempat, foto bukti (privat), ulasan.
+   * Pendapatan Rp0 bila pesanan dibatalkan (pihak mana pun).
+   */
   async toCourier(rows: OrderWithItems[]): Promise<CourierOrderResponse[]> {
-    const pickups = await this.shops.pickupInfos(rows.map((r) => r.shopId));
+    const assetIds = rows
+      .flatMap((r) => [r.pickupProofAssetId, r.deliveryProofAssetId])
+      .filter((x): x is string => !!x);
+    const [pickups, assets, reviews] = await Promise.all([
+      this.shops.pickupInfos(rows.map((r) => r.shopId)),
+      assetIds.length
+        ? this.prisma.uploadedAsset.findMany({ where: { id: { in: assetIds } } })
+        : Promise.resolve([]),
+      courierReviews(
+        this.prisma,
+        'FOOD',
+        rows.map((r) => r.id),
+      ),
+    ]);
+    const assetOf = new Map(assets.map((a) => [a.id, a]));
     return rows.map((o) => {
       const p = pickups.get(o.shopId)!;
       return {
         ...baseResponse(o, 'COURIER'),
-        pickup: { shopName: o.shopName, address: p.address, location: p.location },
+        actions: courierActions(o),
+        stage: courierStage(o),
+        pickup: { shopName: o.shopName, address: p.address, location: p.location, phone: p.phone },
         delivery: { ...delivery(o), receiverName: shortName(o.receiverName) },
         deliveryFee: o.deliveryFee,
         courierCutPct: o.courierCutPct,
-        courierEarning: o.courierEarning,
+        courierEarning: CANCELLED_STATUSES.includes(o.status) ? 0 : o.courierEarning,
+        readyAt: o.readyAt,
+        arrivedAtPickupAt: o.courierArrivedPickupAt,
         pickedUpAt: o.pickedUpAt,
+        arrivedAtDropAt: o.courierArrivedDropAt,
         deliveredAt: o.deliveredAt,
+        timeline: courierTimeline(o),
+        proofs: courierProofs(this.uploads, [
+          {
+            kind: 'PICKUP',
+            asset: o.pickupProofAssetId ? assetOf.get(o.pickupProofAssetId) : null,
+            at: o.pickedUpAt,
+          },
+          {
+            kind: 'DELIVERY',
+            asset: o.deliveryProofAssetId ? assetOf.get(o.deliveryProofAssetId) : null,
+            at: o.deliveredAt,
+          },
+        ]),
+        review: reviews.get(o.id) ?? null,
       };
     });
   }
@@ -319,6 +368,31 @@ export class OrdersQueryService implements OnModuleInit {
       distinct: ['courierId'],
     });
     return new Set(rows.map((r) => r.courierId!));
+  }
+
+  /** Pesanan aktif kurir (paling awal ditugaskan), atau null. */
+  async currentForCourier(courierId: string): Promise<CourierJobRef | null> {
+    const o = await this.prisma.order.findFirst({
+      where: { courierId, status: { in: [...COURIER_ACTIVE_STATUSES] } },
+      orderBy: [{ courierAssignedAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        code: true,
+        status: true,
+        courierAssignedAt: true,
+        courierArrivedPickupAt: true,
+        courierArrivedDropAt: true,
+      },
+    });
+    if (!o) return null;
+    return {
+      type: 'FOOD',
+      id: o.id,
+      code: o.code,
+      status: o.status,
+      stage: courierStage(o),
+      assignedAt: o.courierAssignedAt,
+    };
   }
 
   /** Pesanan yang sedang dibawa/dijemput kurir. */

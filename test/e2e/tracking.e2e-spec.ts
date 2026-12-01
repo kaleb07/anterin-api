@@ -45,7 +45,10 @@ interface Offer {
   jobId: string;
   code: string;
   earning: number;
-  pickup: { distanceMeters: number };
+  pickup: { distanceMeters: number; location: { lat: number; lng: number } };
+  drop: { location: { lat: number; lng: number } };
+  items?: { name: string; qty: number }[];
+  parcel?: { size: string; sizeLabel: string; weightKg: number; goodsType: string };
 }
 
 describe('Dispatch & live tracking (e2e)', () => {
@@ -72,7 +75,11 @@ describe('Dispatch & live tracking (e2e)', () => {
     return s;
   };
 
-  /** Heartbeat kurir (TTL 30 dtk) tetap segar selama test; waktu terima dimundurkan agar lolos throttle. */
+  /**
+   * Heartbeat kurir (TTL 30 dtk) tetap segar selama test; waktu terima dimundurkan agar lolos
+   * throttle. Status online ikut dipasang ulang: sapuan offline otomatis (tiap menit, tanpa lokasi
+   * 2 menit) bisa berjalan di sela test yang lama di Neon jarak jauh.
+   */
   const keepAlive = async () => {
     const t = Date.now() - 4_500;
     for (const [k, pos] of [
@@ -82,7 +89,7 @@ describe('Dispatch & live tracking (e2e)', () => {
     ] as const) {
       const last = await presence().last(k.userId);
       const at = last ? { lat: last.lat, lng: last.lng } : pos;
-      await presence().update(k.userId, {
+      await presence().goOnline(k.userId, {
         ...at,
         heading: null,
         speed: null,
@@ -240,6 +247,13 @@ describe('Dispatch & live tracking (e2e)', () => {
         earning: 16_200,
       });
       expect(oa.pickup.distanceMeters).toBeGreaterThan(200);
+      // Tambahan kartu tawaran: titik peta & info paket (makanan: menu).
+      expect(oa).toMatchObject({
+        pickup: { location: PICKUP },
+        drop: { location: DROP },
+        parcel: { size: 'MEDIUM', sizeLabel: 'Sedang', weightKg: 2, goodsType: 'DOCUMENT' },
+      });
+      expect(oa).not.toHaveProperty('items');
       const current = await http()
         .get('/api/v1/courier/offers/current')
         .set('Authorization', a.token)
@@ -538,7 +552,13 @@ describe('Dispatch & live tracking (e2e)', () => {
         .set('Authorization', merchant.token)
         .expect(200);
       const o = await offer;
-      expect(o).toMatchObject({ type: 'FOOD', code: order.body.code });
+      expect(o).toMatchObject({
+        type: 'FOOD',
+        code: order.body.code,
+        drop: { location: DROP },
+        items: [{ name: 'Bakmi ayam', qty: 2 }],
+      });
+      expect(o).not.toHaveProperty('parcel');
       await http()
         .post(`/api/v1/courier/offers/${o.offerId}/accept`)
         .set('Authorization', a.token)

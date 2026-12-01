@@ -69,6 +69,7 @@ export interface PickupRow {
   ownerId: string;
   name: string;
   address: string;
+  phone: string | null;
   lat: number;
   lng: number;
 }
@@ -134,7 +135,7 @@ export class ShopsRepository {
   async pickupRows(shopIds: string[]): Promise<PickupRow[]> {
     if (!shopIds.length) return [];
     const rows = await this.prisma.$queryRaw<PickupRow[]>`
-      SELECT id, owner_id AS "ownerId", name, address,
+      SELECT id, owner_id AS "ownerId", name, address, phone,
              ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng
       FROM shops WHERE id IN (${Prisma.join(shopIds)})`;
     return rows.map((r) => ({ ...r, lat: Number(r.lat), lng: Number(r.lng) }));

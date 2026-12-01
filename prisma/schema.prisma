@@ -61,12 +61,13 @@ model User {
   ledgerAccounts     LedgerAccount[]
   topups             TopupRequest[]
   withdrawals        Withdrawal[]
-  orders             Order[]             @relation("CustomerOrders")
-  courierOrders      Order[]             @relation("CourierOrders")
-  sentParcels        Parcel[]            @relation("SentParcels")
-  courierParcels     Parcel[]            @relation("CourierParcels")
-  dispatchOffers     DispatchOffer[]     @relation("CourierOffers")
+  orders             Order[]                @relation("CustomerOrders")
+  courierOrders      Order[]                @relation("CourierOrders")
+  sentParcels        Parcel[]               @relation("SentParcels")
+  courierParcels     Parcel[]               @relation("CourierParcels")
+  dispatchOffers     DispatchOffer[]        @relation("CourierOffers")
   areaWaitlist       AreaWaitlistEntry?
+  onlineSessions     CourierOnlineSession[]
 
   @@index([role, status])
   @@map("users")
@@ -256,6 +257,8 @@ enum UploadPurpose {
   PICKUP_PROOF
   /// Bukti transfer penarikan oleh admin (A04).
   TRANSFER_PROOF
+  /// Foto bukti serah terima kurir (makanan & kirim barang) — privat.
+  DELIVERY_PROOF
 }
 
 enum UploadStatus {
@@ -290,6 +293,9 @@ model UploadedAsset {
   topupRejectionProof TopupRejection?  @relation("TopupRejectionProof")
   withdrawalProof     Withdrawal?      @relation("WithdrawalProof")
   pickupProof         Parcel?          @relation("PickupProof")
+  parcelDeliveryProof Parcel?          @relation("ParcelDeliveryProof")
+  orderPickupProof    Order?           @relation("OrderPickupProof")
+  orderDeliveryProof  Order?           @relation("OrderDeliveryProof")
   ticketPhoto         TicketPhoto?     @relation("TicketPhoto")
 
   @@index([status, createdAt])
@@ -993,6 +999,14 @@ model Order {
   /// Warung sudah melihat banner pembatalan (M01).
   merchantAckAt DateTime?          @map("merchant_ack_at")
 
+  // Tahap kurir (K02): tiba di warung/tujuan, cek item, foto bukti (privat).
+  courierArrivedPickupAt DateTime? @map("courier_arrived_pickup_at")
+  courierArrivedDropAt   DateTime? @map("courier_arrived_drop_at")
+  /// Kurir mencentang semua item aktif saat mengambil lewat aplikasi (false bila lewat tombol warung).
+  pickedItemsChecked     Boolean   @default(false) @map("picked_items_checked")
+  pickupProofAssetId     String?   @unique @map("pickup_proof_asset_id")
+  deliveryProofAssetId   String?   @unique @map("delivery_proof_asset_id")
+
   acceptedAt        DateTime? @map("accepted_at")
   cookingAt         DateTime? @map("cooking_at")
   readyAt           DateTime? @map("ready_at")
@@ -1003,12 +1017,14 @@ model Order {
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
-  customer User         @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
-  courier  User?        @relation("CourierOrders", fields: [courierId], references: [id], onDelete: Restrict)
-  shop     Shop         @relation(fields: [shopId], references: [id], onDelete: Restrict)
-  area     ServiceArea? @relation(fields: [areaId], references: [id], onDelete: Restrict)
-  items    OrderItem[]
-  events   OrderEvent[]
+  customer      User           @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
+  courier       User?          @relation("CourierOrders", fields: [courierId], references: [id], onDelete: Restrict)
+  shop          Shop           @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  area          ServiceArea?   @relation(fields: [areaId], references: [id], onDelete: Restrict)
+  pickupProof   UploadedAsset? @relation("OrderPickupProof", fields: [pickupProofAssetId], references: [id], onDelete: SetNull)
+  deliveryProof UploadedAsset? @relation("OrderDeliveryProof", fields: [deliveryProofAssetId], references: [id], onDelete: SetNull)
+  items         OrderItem[]
+  events        OrderEvent[]
 
   @@index([customerId, createdAt])
   @@index([shopId, status, createdAt])
@@ -1144,15 +1160,19 @@ model Parcel {
   pinAttempts Int       @default(0) @map("pin_attempts")
   pinLockedAt DateTime? @map("pin_locked_at")
 
-  pickupProofAssetId String?  @unique @map("pickup_proof_asset_id")
+  pickupProofAssetId   String?  @unique @map("pickup_proof_asset_id")
+  /// Foto bukti serah terima (opsional, DELIVERY_PROOF).
+  deliveryProofAssetId String?  @unique @map("delivery_proof_asset_id")
   /// Batas pencarian kurir (15 menit) → NO_COURIER.
-  searchDeadline     DateTime @map("search_deadline")
+  searchDeadline       DateTime @map("search_deadline")
 
   cancelReason ParcelCancelReason? @map("cancel_reason")
   cancelNote   String?             @map("cancel_note")
 
   assignedAt        DateTime? @map("assigned_at")
   arrivedAtPickupAt DateTime? @map("arrived_at_pickup_at")
+  /// "Saya sudah di lokasi tujuan" (status tetap IN_TRANSIT).
+  arrivedAtDropAt   DateTime? @map("arrived_at_drop_at")
   pickedUpAt        DateTime? @map("picked_up_at")
   inTransitAt       DateTime? @map("in_transit_at")
   deliveredAt       DateTime? @map("delivered_at")
@@ -1160,11 +1180,12 @@ model Parcel {
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
-  sender      User           @relation("SentParcels", fields: [senderId], references: [id], onDelete: Restrict)
-  courier     User?          @relation("CourierParcels", fields: [courierId], references: [id], onDelete: Restrict)
-  pickupProof UploadedAsset? @relation("PickupProof", fields: [pickupProofAssetId], references: [id], onDelete: SetNull)
-  area        ServiceArea?   @relation(fields: [areaId], references: [id], onDelete: Restrict)
-  events      ParcelEvent[]
+  sender        User           @relation("SentParcels", fields: [senderId], references: [id], onDelete: Restrict)
+  courier       User?          @relation("CourierParcels", fields: [courierId], references: [id], onDelete: Restrict)
+  pickupProof   UploadedAsset? @relation("PickupProof", fields: [pickupProofAssetId], references: [id], onDelete: SetNull)
+  deliveryProof UploadedAsset? @relation("ParcelDeliveryProof", fields: [deliveryProofAssetId], references: [id], onDelete: SetNull)
+  area          ServiceArea?   @relation(fields: [areaId], references: [id], onDelete: Restrict)
+  events        ParcelEvent[]
 
   @@index([senderId, createdAt])
   @@index([courierId, status])
@@ -1323,6 +1344,25 @@ model DispatchOffer {
   @@index([courierId, offeredAt])
   @@index([status, expiresAt])
   @@map("dispatch_offers")
+}
+
+/// Sesi online kurir (dasar "online hari ini", K01). Dibuka saat online; ditutup saat offline manual,
+/// offline otomatis (tidak aktif), atau sapuan bila status online di Redis sudah hilang. Maks satu
+/// sesi terbuka per kurir (indeks unik parsial `courier_online_sessions_one_open` di migrasi).
+model CourierOnlineSession {
+  id        String    @id @default(cuid())
+  courierId String    @map("courier_id")
+  startedAt DateTime  @map("started_at")
+  /// null = masih online (dihitung sampai sekarang).
+  endedAt   DateTime? @map("ended_at")
+  /// MANUAL | INACTIVE | ADMIN | STALE
+  endReason String?   @map("end_reason")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  courier User @relation(fields: [courierId], references: [id], onDelete: Cascade)
+
+  @@index([courierId, startedAt])
+  @@map("courier_online_sessions")
 }
 
 /// Jejak lokasi kurir tersampling (tiap 30 dtk) per pekerjaan aktif; dihapus setelah 30 hari.

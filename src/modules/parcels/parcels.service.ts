@@ -280,6 +280,18 @@ export class ParcelsService {
     });
   }
 
+  /** "Saya sudah di lokasi tujuan" — hanya mencatat waktu (idempoten), status tetap IN_TRANSIT. */
+  async arrivedAtDrop(actor: ParcelActorRef, id: string): Promise<void> {
+    const r = await this.prisma.parcel.updateMany({
+      where: { AND: [actor.scope, { id, status: 'IN_TRANSIT', arrivedAtDropAt: null }] },
+      data: { arrivedAtDropAt: new Date() },
+    });
+    if (r.count === 1) return;
+    const p = await this.prisma.parcel.findFirst({ where: { AND: [actor.scope, { id }] } });
+    if (!p) throw new NotFoundException();
+    if (p.status !== 'IN_TRANSIT') throw this.invalid(p.status);
+  }
+
   startDelivery(actor: ParcelActorRef, id: string): Promise<Parcel> {
     return this.transition(actor, id, 'START_DELIVERY');
   }
@@ -308,9 +320,16 @@ export class ParcelsService {
 
   /**
    * "Serahkan (PIN)": selesai hanya bila PIN cocok. Salah → percobaan bertambah (tersimpan walau
-   * request gagal); salah ke-5 → terkunci + tiket otomatis prioritas tinggi.
+   * request gagal); salah ke-5 → terkunci + tiket otomatis prioritas tinggi. Foto bukti serah
+   * terima opsional (DELIVERY_PROOF) diverifikasi SEBELUM PIN dicek agar unggahan yang salah tidak
+   * menghabiskan percobaan PIN; aset baru ditandai terpakai bila PIN cocok.
    */
-  async deliver(actor: ParcelActorRef, id: string, pin: string): Promise<Parcel> {
+  async deliver(
+    actor: ParcelActorRef,
+    id: string,
+    pin: string,
+    proofPublicId?: string,
+  ): Promise<Parcel> {
     const p = await this.getScoped(actor, id);
     if (p.pinLockedAt) throw this.locked(await this.lockTicketCode(p.id));
     try {
@@ -320,8 +339,24 @@ export class ParcelsService {
       throw err;
     }
 
+    const proof = proofPublicId
+      ? await this.uploads.verify(actor.userId!, 'DELIVERY_PROOF', proofPublicId)
+      : null;
+
     if (safeEqual(this.pinOf(p), pin)) {
-      return this.transition(actor, id, 'DELIVER', {}, undefined, undefined, { pinLockedAt: null });
+      return this.transition(
+        actor,
+        id,
+        'DELIVER',
+        proof ? { deliveryProofAssetId: proof.asset.id } : {},
+        undefined,
+        proof
+          ? async (tx) => {
+              await this.uploads.markAttached(proof.asset, proof.resource, tx);
+            }
+          : undefined,
+        { pinLockedAt: null },
+      );
     }
 
     const result = await this.prisma.$transaction(async (tx) => {

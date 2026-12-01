@@ -130,6 +130,10 @@ export const ErrorCode = {
   OFFER_EXPIRED: 'OFFER_EXPIRED',
   /** 409 – order sudah tidak tersedia (batal / diambil kurir lain). */
   OFFER_UNAVAILABLE: 'OFFER_UNAVAILABLE',
+  /** 409 – kurir offline (mis. offline otomatis karena tidak aktif) saat menerima tawaran. */
+  COURIER_OFFLINE: 'COURIER_OFFLINE',
+  /** 409 – kurir tidak bisa offline selama masih ada order/kiriman berjalan. details: { type, id, code } */
+  COURIER_HAS_ACTIVE_JOB: 'COURIER_HAS_ACTIVE_JOB',
 
   // ── Komunikasi & kualitas (Fase 9) ──
   /** 409 – chat ditutup karena pesanan sudah berakhir. */

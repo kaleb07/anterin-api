@@ -61,6 +61,8 @@ export interface PickupInfo {
   ownerId: string;
   name: string;
   address: string;
+  /** Telepon warung (tombol telepon kurir). */
+  phone: string | null;
   location: { lat: number; lng: number };
 }
 
@@ -256,7 +258,7 @@ export class ShopsService {
   async pickupInfo(shopId: string): Promise<PickupInfo> {
     const shop = await this.prisma.shop.findUnique({
       where: { id: shopId },
-      select: { ownerId: true, name: true, address: true },
+      select: { ownerId: true, name: true, address: true, phone: true },
     });
     if (!shop) throw new NotFoundException();
     return { ...shop, location: await this.repo.location(shopId) };
@@ -272,6 +274,7 @@ export class ShopsService {
           ownerId: r.ownerId,
           name: r.name,
           address: r.address,
+          phone: r.phone,
           location: { lat: r.lat, lng: r.lng },
         },
       ]),

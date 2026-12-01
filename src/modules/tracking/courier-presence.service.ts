@@ -22,6 +22,8 @@ export interface NearbyCourier {
 }
 
 const GEO_KEY = 'couriers:online';
+/** Semua kurir dengan niat online — dasar sapuan offline otomatis (tanpa SCAN keyspace). */
+const ONLINE_IDS_KEY = 'couriers:online-ids';
 /** Heartbeat: tanpa lokasi baru 30 dtk → dianggap tidak tersedia untuk tawaran. */
 export const HEARTBEAT_TTL_SEC = 30;
 const LAST_TTL_SEC = 300;
@@ -39,7 +41,7 @@ export class CourierPresenceService {
   constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
 
   async goOnline(courierId: string, fix: CourierFix): Promise<void> {
-    await this.redis.set(onlineKey(courierId), '1');
+    await this.redis.multi().set(onlineKey(courierId), '1').sadd(ONLINE_IDS_KEY, courierId).exec();
     await this.update(courierId, fix);
   }
 
@@ -48,7 +50,18 @@ export class CourierPresenceService {
       .multi()
       .del(onlineKey(courierId), aliveKey(courierId), lastKey(courierId))
       .zrem(GEO_KEY, courierId)
+      .srem(ONLINE_IDS_KEY, courierId)
       .exec();
+  }
+
+  /** Kurir yang (pernah) menyalakan online dan belum offline — bisa memuat id basi, cek `isOnline`. */
+  async onlineIds(): Promise<string[]> {
+    return this.redis.smembers(ONLINE_IDS_KEY);
+  }
+
+  /** Buang id basi dari daftar online (status online-nya sudah hilang). */
+  async forget(courierId: string): Promise<void> {
+    await this.redis.srem(ONLINE_IDS_KEY, courierId);
   }
 
   async update(courierId: string, fix: CourierFix): Promise<void> {

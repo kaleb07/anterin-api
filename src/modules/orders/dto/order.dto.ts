@@ -18,7 +18,8 @@ import { PaginationQueryDto } from '@/common/dto/pagination.dto';
 import { IsTrimmedString } from '@/common/validators';
 import { OrderCancelReason, OrderStatus } from '@/infrastructure/prisma/generated/enums';
 import { LatLngDto } from '@/modules/addresses/dto/address.dto';
-import type { OrderAction } from '../order-state-machine';
+import { COURIER_STAGES, type CourierStage } from '@/common/types/courier-job';
+import type { CourierOrderAction, OrderAction } from '../order-state-machine';
 
 // ───────────── Input ─────────────
 
@@ -150,6 +151,31 @@ export class RejectOrderDto {
   reason!: string;
 }
 
+/** "Ambil pesanan" (K02) — kurir mencentang semua item aktif + foto bukti jemput. */
+export class CourierPickupOrderDto {
+  @ApiProperty({ description: 'publicId foto bukti jemput (purpose PICKUP_PROOF)' })
+  @IsString()
+  proofPublicId!: string;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'id baris pesanan (items[].id) yang sudah dicek — harus semua item yang tidak dihapus',
+  })
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  checkedItemIds!: string[];
+}
+
+/** "Serahkan" (K02) — foto bukti serah terima opsional. */
+export class CourierDeliverOrderDto {
+  @ApiPropertyOptional({ description: 'publicId foto bukti serah terima (purpose DELIVERY_PROOF)' })
+  @IsOptional()
+  @IsString()
+  proofPublicId?: string;
+}
+
 export const CUSTOMER_TABS = ['ACTIVE', 'DONE', 'CANCELLED'] as const;
 export const MERCHANT_TABS = ['NEW', 'IN_PROGRESS', 'READY', 'DONE', 'CANCELLED'] as const;
 export const COURIER_TABS = ['ACTIVE', 'DONE'] as const;
@@ -270,13 +296,13 @@ class OrderBase {
   @ApiProperty({ nullable: true, enum: OrderCancelReason }) cancelReason!: OrderCancelReason | null;
   @ApiProperty({ nullable: true, type: String }) cancelNote!: string | null;
   @ApiProperty({ nullable: true, type: Date }) cancelledAt!: Date | null;
-  @ApiProperty({ description: 'Aksi yang bisa dilakukan peran ini sekarang (tombol FE)' })
-  actions!: OrderAction[];
   @ApiProperty() createdAt!: Date;
 }
 
 /** Pelanggan (04c, 05c, 05g, 06c, 06d). */
 export class OrderResponse extends OrderBase {
+  @ApiProperty({ description: 'Aksi yang bisa dilakukan peran ini sekarang (tombol FE)' })
+  actions!: OrderAction[];
   @ApiProperty({ type: OrderShopResponse }) shop!: OrderShopResponse;
   @ApiProperty({ type: OrderDeliveryResponse }) delivery!: OrderDeliveryResponse;
   @ApiProperty({ type: OrderPaymentResponse }) payment!: OrderPaymentResponse;
@@ -291,6 +317,8 @@ export class OrderResponse extends OrderBase {
 
 /** Warung (M01–M03, M16, M17). */
 export class MerchantOrderResponse extends OrderBase {
+  @ApiProperty({ description: 'Aksi yang bisa dilakukan peran ini sekarang (tombol FE)' })
+  actions!: OrderAction[];
   @ApiProperty({ example: 'Laras W.' }) customerName!: string;
   @ApiProperty() subtotal!: number;
   @ApiProperty({ description: 'Diskon promo warung' }) itemDiscount!: number;
@@ -308,15 +336,68 @@ export class MerchantOrderResponse extends OrderBase {
   @ApiProperty({ nullable: true, type: Date }) pickedUpAt!: Date | null;
 }
 
-/** Kurir (K02). */
+/** Langkah timeline kurir (K02/K04/K13); `place` = warung / alamat singkat. */
+export class CourierTimelineStep {
+  @ApiProperty({
+    enum: ['CREATED', 'ASSIGNED', 'PICKED_UP', 'IN_TRANSIT', 'DELIVERED', 'CANCELLED'],
+  })
+  step!: string;
+  @ApiProperty({ example: 'Diambil' }) label!: string;
+  @ApiProperty({ nullable: true, type: Date }) at!: Date | null;
+  @ApiProperty({ nullable: true, type: String, example: 'Bakmi Jaya' }) place!: string | null;
+}
+
+/** Foto bukti kurir — URL privat bertanda tangan (±10 menit). */
+export class CourierProofResponse {
+  @ApiProperty({ enum: ['PICKUP', 'DELIVERY'] }) kind!: 'PICKUP' | 'DELIVERY';
+  @ApiProperty() url!: string;
+  @ApiProperty({ nullable: true, type: Date }) at!: Date | null;
+}
+
+/** Ulasan pelanggan untuk kurir pada pekerjaan ini (K04). */
+export class CourierJobReviewResponse {
+  @ApiProperty({ example: 5 }) rating!: number;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Rating kurir tidak punya komentar saat ini → selalu null',
+  })
+  comment!: string | null;
+  @ApiProperty({ type: [String], example: ['Ramah', 'Cepat'] }) tags!: string[];
+  @ApiProperty({ example: 'Sinta R.' }) customerName!: string;
+}
+
+export class CourierOrderPickupResponse {
+  @ApiProperty() shopName!: string;
+  @ApiProperty() address!: string;
+  @ApiProperty({ type: LatLngDto }) location!: LatLngDto;
+  @ApiProperty({ nullable: true, type: String, description: 'Telepon warung' }) phone!:
+    string | null;
+}
+
+/** Kurir (K02, K04). */
 export class CourierOrderResponse extends OrderBase {
-  @ApiProperty() pickup!: { shopName: string; address: string; location: LatLngDto };
+  @ApiProperty({
+    description: 'ARRIVED_PICKUP → PICK_UP (saat READY) → ARRIVED_DROP → DELIVER',
+  })
+  actions!: CourierOrderAction[];
+  @ApiProperty({ enum: COURIER_STAGES }) stage!: CourierStage;
+  @ApiProperty({ type: CourierOrderPickupResponse }) pickup!: CourierOrderPickupResponse;
   @ApiProperty({ type: OrderDeliveryResponse }) delivery!: OrderDeliveryResponse;
   @ApiProperty({ example: 6000 }) deliveryFee!: number;
   @ApiProperty({ example: 10 }) courierCutPct!: number;
-  @ApiProperty({ example: 5400, description: '"Pendapatanmu"' }) courierEarning!: number;
+  @ApiProperty({ example: 5400, description: '"Pendapatanmu" (Rp0 bila pesanan dibatalkan)' })
+  courierEarning!: number;
+  @ApiProperty({ nullable: true, type: Date, description: 'Warung menandai siap diambil' })
+  readyAt!: Date | null;
+  @ApiProperty({ nullable: true, type: Date }) arrivedAtPickupAt!: Date | null;
   @ApiProperty({ nullable: true, type: Date }) pickedUpAt!: Date | null;
+  @ApiProperty({ nullable: true, type: Date }) arrivedAtDropAt!: Date | null;
   @ApiProperty({ nullable: true, type: Date }) deliveredAt!: Date | null;
+  @ApiProperty({ type: [CourierTimelineStep] }) timeline!: CourierTimelineStep[];
+  @ApiProperty({ type: [CourierProofResponse] }) proofs!: CourierProofResponse[];
+  @ApiProperty({ nullable: true, type: CourierJobReviewResponse })
+  review!: CourierJobReviewResponse | null;
 }
 
 export class MerchantOrdersOverview {

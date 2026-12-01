@@ -1,12 +1,19 @@
+import { type CancelledBy, type CourierStage, shortAddress } from '@/common/types/courier-job';
 import type { Order, OrderItem } from '@/infrastructure/prisma/generated/client';
 import type { OrderStatus } from '@/infrastructure/prisma/generated/enums';
 import {
+  type CourierOrderAction,
   type OrderActor,
   CANCELLED_STATUSES,
   TERMINAL_STATUSES,
   availableActions,
 } from './order-state-machine';
-import type { OrderEtaResponse, OrderItemResponse, OrderTimelineStep } from './dto/order.dto';
+import type {
+  CourierTimelineStep,
+  OrderEtaResponse,
+  OrderItemResponse,
+  OrderTimelineStep,
+} from './dto/order.dto';
 
 const CUSTOMER_LABEL: Record<OrderStatus, string> = {
   PENDING_MERCHANT: 'Menunggu warung',
@@ -143,4 +150,79 @@ export function baseResponse(o: Order & { items: OrderItem[] }, actor: OrderActo
     actions: availableActions(o.status, actor),
     createdAt: o.createdAt,
   };
+}
+
+// ───────────── Kurir (K02) ─────────────
+
+/** Status saat kurir boleh "Saya sudah di warung" (sebelum pesanan diambil). */
+export const ARRIVE_PICKUP_STATUSES: readonly OrderStatus[] = ['ACCEPTED', 'COOKING', 'READY'];
+
+type StageOrder = Pick<Order, 'status' | 'courierArrivedPickupAt' | 'courierArrivedDropAt'>;
+
+/** Tahap kurir: menuju warung → di warung → menuju pelanggan → di tujuan → selesai/batal. */
+export function courierStage(o: StageOrder): CourierStage {
+  if (CANCELLED_STATUSES.includes(o.status)) return 'CANCELLED';
+  if (o.status === 'DELIVERED') return 'DONE';
+  if (o.status === 'PICKED_UP') return o.courierArrivedDropAt ? 'AT_DROP' : 'TO_DROP';
+  return o.courierArrivedPickupAt && ARRIVE_PICKUP_STATUSES.includes(o.status)
+    ? 'AT_PICKUP'
+    : 'TO_PICKUP';
+}
+
+/** Urutan tombol: ARRIVED_PICKUP → PICK_UP (hanya saat READY) → ARRIVED_DROP → DELIVER. */
+export function courierActions(o: StageOrder): CourierOrderAction[] {
+  const actions: CourierOrderAction[] = [];
+  if (ARRIVE_PICKUP_STATUSES.includes(o.status) && !o.courierArrivedPickupAt) {
+    actions.push('ARRIVED_PICKUP');
+  }
+  const base = availableActions(o.status, 'COURIER');
+  if (base.includes('PICK_UP')) actions.push('PICK_UP');
+  if (o.status === 'PICKED_UP' && !o.courierArrivedDropAt) actions.push('ARRIVED_DROP');
+  if (base.includes('DELIVER')) actions.push('DELIVER');
+  return actions;
+}
+
+/** Siapa yang membatalkan pesanan (socket `job:cancelled`). */
+export function orderCancelledBy(status: OrderStatus): CancelledBy {
+  switch (status) {
+    case 'CANCELLED_BY_CUSTOMER':
+      return 'CUSTOMER';
+    case 'REJECTED':
+      return 'MERCHANT';
+    case 'CANCELLED_BY_ADMIN':
+      return 'ADMIN';
+    default:
+      return 'SYSTEM';
+  }
+}
+
+type CourierTimelineOrder = Pick<
+  Order,
+  | 'status'
+  | 'shopName'
+  | 'deliveryAddress'
+  | 'courierAssignedAt'
+  | 'pickedUpAt'
+  | 'deliveredAt'
+  | 'cancelledAt'
+>;
+
+/**
+ * Timeline kurir (K02/K04): Order diterima → Diambil (warung) → Dalam perjalanan (alamat antar)
+ * → Diserahkan. Makanan langsung berangkat saat diambil, jadi "Dalam perjalanan" = waktu diambil.
+ * Pesanan batal: hanya langkah yang terjadi + CANCELLED.
+ */
+export function courierTimeline(o: CourierTimelineOrder): CourierTimelineStep[] {
+  const drop = shortAddress(o.deliveryAddress);
+  const steps: CourierTimelineStep[] = [
+    { step: 'ASSIGNED', label: 'Order diterima', at: o.courierAssignedAt, place: null },
+    { step: 'PICKED_UP', label: 'Diambil', at: o.pickedUpAt, place: o.shopName },
+    { step: 'IN_TRANSIT', label: 'Dalam perjalanan', at: o.pickedUpAt, place: drop },
+    { step: 'DELIVERED', label: 'Diserahkan', at: o.deliveredAt, place: drop },
+  ];
+  if (!CANCELLED_STATUSES.includes(o.status)) return steps;
+  return [
+    ...steps.filter((s) => s.at !== null),
+    { step: 'CANCELLED', label: CUSTOMER_LABEL[o.status], at: o.cancelledAt, place: null },
+  ];
 }

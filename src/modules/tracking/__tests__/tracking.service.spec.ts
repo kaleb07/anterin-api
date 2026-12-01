@@ -1,4 +1,5 @@
 import type { Redis } from 'ioredis';
+import type { JobStatusEvent } from '@/common/events/job-events';
 import type { MapsService } from '@/infrastructure/maps/maps.service';
 import type { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { RealtimeService } from '@/infrastructure/realtime/realtime.service';
@@ -34,6 +35,8 @@ class FakeRedis {
     const chain = {
       geoadd: () => chain,
       zrem: () => chain,
+      sadd: () => chain,
+      srem: () => chain,
       set: (k: string, v: string, ...o: (string | number)[]) => {
         ops.push(() => this.set(k, v, ...o));
         return chain;
@@ -247,5 +250,101 @@ describe('TrackingService.publicLive: privasi halaman lacak penerima', () => {
     expect(
       await t.svc.publicLive({ id: PARCEL, status: 'IN_TRANSIT', courierId: COURIER }),
     ).toEqual(none);
+  });
+});
+
+describe('TrackingService.onJobStatus: job:cancelled ke kurir yang ditugaskan', () => {
+  const at = new Date('2026-12-02T05:00:00Z');
+  const event = (over: Partial<JobStatusEvent>): JobStatusEvent => ({
+    type: 'PARCEL',
+    id: PARCEL,
+    code: 'ANT-1',
+    status: 'CANCELLED_BY_CUSTOMER',
+    prevStatus: 'ASSIGNED',
+    courierId: COURIER,
+    customerId: 'pengirim1',
+    at,
+    ...over,
+  });
+
+  it('kiriman dibatalkan pengirim → SENDER, alasan, catatan, tahap sebelum batal', async () => {
+    const t = setup();
+    Object.assign(t.svc, {
+      parcels: {
+        byIds: jest.fn().mockResolvedValue([
+          {
+            id: PARCEL,
+            code: 'ANT-1',
+            status: 'CANCELLED_BY_CUSTOMER',
+            cancelReason: 'NOT_READY',
+            cancelNote: 'Barang belum dikemas',
+            cancelledAt: at,
+            arrivedAtPickupAt: new Date('2026-12-02T04:55:00Z'),
+            arrivedAtDropAt: null,
+          },
+        ]),
+      },
+    });
+    await t.svc.onJobStatus(event({}));
+    expect(t.realtime.toUser).toHaveBeenCalledWith(COURIER, 'job:cancelled', {
+      type: 'PARCEL',
+      id: PARCEL,
+      code: 'ANT-1',
+      cancelledBy: 'SENDER',
+      reason: 'NOT_READY',
+      note: 'Barang belum dikemas',
+      at: at.toISOString(),
+      stageAtCancel: 'AT_PICKUP',
+    });
+  });
+
+  it('pesanan makanan dibatalkan admin saat dibawa → ADMIN, tahap TO_DROP', async () => {
+    const t = setup();
+    Object.assign(t.svc, {
+      orders: {
+        getById: jest.fn().mockResolvedValue({
+          id: 'order1',
+          code: 'ANT-2',
+          status: 'CANCELLED_BY_ADMIN',
+          cancelReason: null,
+          cancelNote: 'Pelanggan tidak bisa dihubungi',
+          cancelledAt: at,
+          courierArrivedPickupAt: at,
+          courierArrivedDropAt: null,
+        }),
+      },
+    });
+    await t.svc.onJobStatus(
+      event({
+        type: 'FOOD',
+        id: 'order1',
+        code: 'ANT-2',
+        status: 'CANCELLED_BY_ADMIN',
+        prevStatus: 'PICKED_UP',
+      }),
+    );
+    expect(t.realtime.toUser).toHaveBeenCalledWith(
+      COURIER,
+      'job:cancelled',
+      expect.objectContaining({
+        type: 'FOOD',
+        cancelledBy: 'ADMIN',
+        reason: null,
+        note: 'Pelanggan tidak bisa dihubungi',
+        stageAtCancel: 'TO_DROP',
+      }),
+    );
+  });
+
+  it('tanpa kurir / bukan pembatalan / penugasan → tidak ada job:cancelled', async () => {
+    const t = setup();
+    await t.svc.onJobStatus(event({ courierId: null }));
+    await t.svc.onJobStatus(event({ status: 'PICKED_UP', prevStatus: 'ASSIGNED' }));
+    await t.svc.onJobStatus(event({ status: 'ASSIGNED', courierAssigned: true }));
+    expect(t.realtime.toUser).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'job:cancelled',
+      expect.anything(),
+    );
   });
 });

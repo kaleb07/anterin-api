@@ -10,6 +10,8 @@ import {
   PARCEL_TRANSITIONS,
   nextParcelStatus,
   parcelActions,
+  parcelCancelledBy,
+  parcelCourierStage,
   parcelFee,
   parcelSettlementLines,
   publicLiveAllowed,
@@ -117,5 +119,32 @@ describe('lacak publik: privasi posisi kurir', () => {
     expect(publicLiveAllowed({ status, courierId: 'kurir1' })).toBe(carried);
     // Tanpa kurir ditugaskan tidak pernah dibagikan.
     expect(publicLiveAllowed({ status, courierId: null })).toBe(false);
+  });
+});
+
+describe('tahap kurir kirim barang', () => {
+  const at = new Date('2026-12-02T03:00:00Z');
+  const p = (status: ParcelStatus, over: { pickup?: Date; drop?: Date } = {}) => ({
+    status,
+    arrivedAtPickupAt: over.pickup ?? null,
+    arrivedAtDropAt: over.drop ?? null,
+  });
+
+  it('menuju jemput → di lokasi jemput → dibawa → di tujuan → selesai / batal', () => {
+    expect(parcelCourierStage(p('ASSIGNED'))).toBe('TO_PICKUP');
+    expect(parcelCourierStage(p('ASSIGNED', { pickup: at }))).toBe('AT_PICKUP');
+    expect(parcelCourierStage(p('PICKED_UP', { pickup: at }))).toBe('TO_DROP');
+    expect(parcelCourierStage(p('IN_TRANSIT'))).toBe('TO_DROP');
+    expect(parcelCourierStage(p('IN_TRANSIT', { drop: at }))).toBe('AT_DROP');
+    expect(parcelCourierStage(p('DELIVERED'))).toBe('DONE');
+    for (const s of PARCEL_CANCELLED) {
+      expect(parcelCourierStage(p(s, { pickup: at }))).toBe('CANCELLED');
+    }
+  });
+
+  it('siapa yang membatalkan', () => {
+    expect(parcelCancelledBy('CANCELLED_BY_CUSTOMER')).toBe('SENDER');
+    expect(parcelCancelledBy('CANCELLED_BY_ADMIN')).toBe('ADMIN');
+    expect(parcelCancelledBy('NO_COURIER')).toBe('SYSTEM');
   });
 });
