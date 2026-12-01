@@ -12,6 +12,7 @@ import type {
   ListApplicationsQueryDto,
   ReviewApplicationDto,
 } from './dto/partner.dto';
+import { adminApplicationWhere } from './application-filters';
 import { PartnerApplicationsService } from './partner-applications.service';
 import { ITEM_LABELS, allowedKinds } from './partner-items';
 
@@ -27,7 +28,7 @@ export class PartnerReviewService {
   ) {}
 
   async list(q: ListApplicationsQueryDto): Promise<Paginated<ApplicationListItemResponse>> {
-    const where = { status: q.status, ...(q.type && { type: q.type }) };
+    const where = adminApplicationWhere(q);
     const [rows, total] = await Promise.all([
       this.prisma.partnerApplication.findMany({
         where,

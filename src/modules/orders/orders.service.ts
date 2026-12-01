@@ -3,7 +3,12 @@ import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/commo
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Queue } from 'bullmq';
 import { runInBackground } from '@/common/background/background-tasks';
-import { JOB_STATUS_EVENT, type JobStatusEvent } from '@/common/events/job-events';
+import {
+  COURIER_UNASSIGNED_NOTE,
+  type CourierUnassigned,
+  JOB_STATUS_EVENT,
+  type JobStatusEvent,
+} from '@/common/events/job-events';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
@@ -21,7 +26,7 @@ import { NotificationsService, rupiah } from '@/modules/notifications/notificati
 import { UploadsService } from '@/modules/uploads/uploads.service';
 import { UsersService } from '@/modules/users/users.service';
 import type { CheckoutDto } from './dto/order.dto';
-import { ARRIVE_PICKUP_STATUSES } from './order-presenter';
+import { ARRIVE_PICKUP_STATUSES, courierStage } from './order-presenter';
 import { settlementLines, splitOrder } from './order-settlement';
 import {
   type OrderAction,
@@ -442,6 +447,43 @@ export class OrdersService {
   }
 
   /**
+   * Keputusan tiket "Ganti kurir": kurir dilepas selama pesanan belum diambil (ACCEPTED/COOKING/
+   * READY). Status tidak berubah; penugasan & waktu tiba kurir dihapus. Dispatch mencari kurir lain
+   * (tanpa kurir lama) bila sudah COOKING/READY; ACCEPTED menunggu "Mulai masak" seperti biasa.
+   */
+  async adminUnassignCourier(
+    adminId: string,
+    id: string,
+    courierId: string,
+    note: string | null = null,
+  ): Promise<Order> {
+    const { before, after } = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({ where: { id } });
+      if (!order) throw new NotFoundException();
+      const r = await tx.order.updateMany({
+        where: { id, courierId, status: { in: [...COURIER_ASSIGNABLE] } },
+        data: { courierId: null, courierAssignedAt: null, courierArrivedPickupAt: null },
+      });
+      if (r.count !== 1) {
+        throw this.invalid(order.status, 'Kurir pesanan ini tidak bisa diganti saat ini.');
+      }
+      await tx.orderEvent.create({
+        data: {
+          orderId: id,
+          fromStatus: order.status,
+          toStatus: order.status,
+          actorId: adminId,
+          actorRole: 'ADMIN',
+          note: `${COURIER_UNASSIGNED_NOTE}${courierId}`,
+        },
+      });
+      return { before: order, after: await tx.order.findUniqueOrThrow({ where: { id } }) };
+    });
+    this.emit(after, before.status, false, { courierId, stage: courierStage(before), note });
+    return after;
+  }
+
+  /**
    * M13 "Menu habis → Hapus & lanjutkan": item dihapus saat ACCEPTED/COOKING, selisih dikembalikan
    * dari saldo ditahan. Diskon promo keranjang disesuaikan proporsional (promo tetap berlaku walau
    * min. belanja tidak lagi terpenuhi); ongkir & potongan ongkir tidak berubah; pembagian hasil
@@ -754,7 +796,12 @@ export class OrdersService {
     return updated;
   }
 
-  private emit(o: Order, prevStatus: string | null, courierAssigned = false): void {
+  private emit(
+    o: Order,
+    prevStatus: string | null,
+    courierAssigned = false,
+    courierUnassigned?: CourierUnassigned,
+  ): void {
     const event: JobStatusEvent = {
       type: 'FOOD',
       id: o.id,
@@ -764,6 +811,7 @@ export class OrdersService {
       courierId: o.courierId,
       customerId: o.customerId,
       courierAssigned,
+      ...(courierUnassigned && { courierUnassigned }),
       at: new Date(),
     };
     // Listener (chat, dispatch, notifikasi, tracking) tidak ditunggu request, tetapi dilacak agar

@@ -22,6 +22,7 @@ import { UploadsService } from '@/modules/uploads/uploads.service';
 import { NotificationsService, rupiah } from '@/modules/notifications/notifications.service';
 import { UsersService } from '@/modules/users/users.service';
 import { nextWalletCode } from '@/modules/wallet/wallet-codes';
+import { type AdminTopupFilter, adminTopupWhere } from './topup-filters';
 import type {
   AdminTopupResponse,
   SubmitTopupProofDto,
@@ -268,11 +269,10 @@ export class TopupsService {
   // ───────────── Admin (A03) ─────────────
 
   async adminList(
-    status: TopupStatus,
-    page: number,
-    limit: number,
+    q: AdminTopupFilter & { page: number; limit: number },
   ): Promise<Paginated<AdminTopupResponse>> {
-    const where = { status };
+    const { page, limit } = q;
+    const where = adminTopupWhere(q);
     const [rows, total] = await Promise.all([
       this.prisma.topupRequest.findMany({
         where,

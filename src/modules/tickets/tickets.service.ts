@@ -2,13 +2,13 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { type Paginated, paginate } from '@/common/dto/pagination.dto';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Prisma, SupportTicket } from '@/infrastructure/prisma/generated/client';
-import type {
-  TicketCategory,
-  TicketPriority,
-  TicketStatus,
-} from '@/infrastructure/prisma/generated/enums';
+import type { TicketCategory, TicketPriority } from '@/infrastructure/prisma/generated/enums';
+import { type AdminTicketFilter, adminTicketWhere } from './ticket-filters';
 
 type Tx = Prisma.TransactionClient;
+
+/** Maks pengguna yang namanya cocok dengan kata kunci pencarian tiket. */
+const REPORTER_MATCH_LIMIT = 500;
 
 /** SLA penanganan per prioritas (A05: "9 mnt lagi"). */
 export const TICKET_SLA_MINUTES: Record<TicketPriority, number> = {
@@ -67,17 +67,22 @@ export class TicketsService {
     return this.create(tx, { ...input, reporterRole: 'SYSTEM', reporterId: null }, now);
   }
 
-  async adminList(q: {
-    status?: TicketStatus;
-    category?: TicketCategory;
-    page: number;
-    limit: number;
-    skip: number;
-  }): Promise<Paginated<SupportTicket>> {
-    const where: Prisma.SupportTicketWhereInput = {
-      ...(q.status && { status: q.status }),
-      ...(q.category && { category: q.category }),
-    };
+  async adminList(
+    q: AdminTicketFilter & { page: number; limit: number; skip: number },
+    now: Date = new Date(),
+  ): Promise<Paginated<SupportTicket>> {
+    const term = q.q?.trim();
+    // Nama pelapor: tiket tidak berelasi ke pengguna → cari id pengguna yang namanya cocok dulu.
+    const reporterIds = term
+      ? (
+          await this.prisma.user.findMany({
+            where: { name: { contains: term, mode: 'insensitive' } },
+            select: { id: true },
+            take: REPORTER_MATCH_LIMIT,
+          })
+        ).map((u) => u.id)
+      : [];
+    const where = adminTicketWhere(q, now, reporterIds);
     const [rows, total] = await Promise.all([
       this.prisma.supportTicket.findMany({
         where,

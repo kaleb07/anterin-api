@@ -1,7 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import type { Redis } from 'ioredis';
-import { JOB_STATUS_EVENT, type JobStatusEvent, type JobType } from '@/common/events/job-events';
+import {
+  JOB_STATUS_EVENT,
+  type JobStatusEvent,
+  type JobType,
+  REASSIGNED_REASON,
+} from '@/common/events/job-events';
 import type { CancelledBy, CourierStage } from '@/common/types/courier-job';
 import { haversineMeters } from '@/common/utils/geo';
 import { MapsService } from '@/infrastructure/maps/maps.service';
@@ -272,8 +277,11 @@ export class TrackingService {
       status: e.status,
       prevStatus: e.prevStatus,
       courierAssigned: e.courierAssigned ?? false,
+      // Tambahan (additive): kurir dilepas admin → FE pelanggan kembali ke "Mencari kurir".
+      ...(e.courierUnassigned && { courierUnassigned: true }),
       at: e.at,
     });
+    if (e.courierUnassigned) await this.onCourierUnassigned(e);
     if (e.courierId) {
       await this.redis.del(`courier:jobs:${e.courierId}`);
       if (e.courierAssigned) {
@@ -290,6 +298,30 @@ export class TrackingService {
         }
       }
     }
+  }
+
+  /**
+   * "Ganti kurir" (admin): kurir lama menerima `job:cancelled` (cancelledBy ADMIN, reason
+   * REASSIGNED) agar layarnya ditutup; cache pekerjaan kurir lama & ETA pekerjaan dibuang.
+   */
+  private async onCourierUnassigned(e: JobStatusEvent): Promise<void> {
+    const old = e.courierUnassigned!;
+    await this.redis.del(
+      `courier:jobs:${old.courierId}`,
+      `eta:last:${e.type}:${e.id}`,
+      `eta:lock:${e.type}:${e.id}`,
+    );
+    const payload: JobCancelledPayload = {
+      type: e.type,
+      id: e.id,
+      code: e.code,
+      cancelledBy: 'ADMIN',
+      reason: REASSIGNED_REASON,
+      note: old.note,
+      at: e.at.toISOString(),
+      stageAtCancel: old.stage,
+    };
+    this.realtime.toUser(old.courierId, 'job:cancelled', payload);
   }
 
   /** Isi `job:cancelled`: siapa, alasan, catatan, dan tahap kurir sebelum batal. */

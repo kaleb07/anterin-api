@@ -174,6 +174,14 @@ export class ListApplicationsQueryDto {
   @IsEnum(ApplicationStatus)
   status: ApplicationStatus = ApplicationStatus.REVIEW;
 
+  @ApiPropertyOptional({
+    maxLength: 100,
+    description: 'Nama warung, atau nama/email/telepon pemilik',
+  })
+  @IsOptional()
+  @IsTrimmedString(1, 100)
+  q?: string;
+
   @ApiPropertyOptional({ enum: PartnerType })
   @IsOptional()
   @IsEnum(PartnerType)

@@ -3,7 +3,7 @@ import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
 import { isPrismaKnownError } from '@/common/filters/prisma-error.mapper';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
-import type { SupportTicket } from '@/infrastructure/prisma/generated/client';
+import type { SupportTicket, User } from '@/infrastructure/prisma/generated/client';
 import type { TicketCategory, TicketResolution } from '@/infrastructure/prisma/generated/enums';
 import { AuditService } from '@/modules/audit/audit.service';
 import { LedgerService } from '@/modules/ledger/ledger.service';
@@ -16,7 +16,8 @@ import { PARCEL_ACTIVE } from '@/modules/parcels/parcel-rules';
 import { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
 import { ParcelsService } from '@/modules/parcels/parcels.service';
 import { ShopsService } from '@/modules/shops/shops.service';
-import { TicketsService } from '@/modules/tickets/tickets.service';
+import type { AdminTicketFilter } from '@/modules/tickets/ticket-filters';
+import { TICKET_SLA_MINUTES, TicketsService } from '@/modules/tickets/tickets.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
 import { UsersService } from '@/modules/users/users.service';
 import {
@@ -28,6 +29,13 @@ import {
   refundCap,
   refundShares,
 } from './report-categories';
+import {
+  canEscalate,
+  ESCALATABLE_STATUSES,
+  isTicketOverdue,
+  ticketActions,
+  ticketImpact,
+} from './ticket-rules';
 
 interface JobView {
   kind: JobKind;
@@ -40,6 +48,10 @@ interface JobView {
   merchantId: string | null;
   courierId: string | null;
   shopName: string | null;
+  shopPhone: string | null;
+  merchantEarning: number;
+  courierEarning: number;
+  platformEarning: number;
   active: boolean;
   items: { id: string; name: string; qty: number; lineTotal: number; removed: boolean }[];
 }
@@ -172,33 +184,70 @@ export class ReportsService {
 
   // ───────────── Admin (A05) ─────────────
 
-  async adminList(q: {
-    status?: SupportTicket['status'];
-    category?: TicketCategory;
-    page: number;
-    limit: number;
-    skip: number;
-  }) {
-    return this.tickets.adminList(q);
+  /** Antrean tiket: prioritas tinggi & SLA terdekat dulu; item ringkas untuk tabel admin. */
+  async adminList(
+    q: AdminTicketFilter & { page: number; limit: number; skip: number },
+    now: Date = new Date(),
+  ) {
+    const page = await this.tickets.adminList(q, now);
+    const reporterIds = [
+      ...new Set(page.items.map((t) => t.reporterId).filter((x): x is string => !!x)),
+    ];
+    const reporters = reporterIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: reporterIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const names = new Map(reporters.map((u) => [u.id, shortName(u.name)]));
+    return {
+      ...page,
+      items: page.items.map((t) => ({
+        id: t.id,
+        code: t.code,
+        category: t.category,
+        priority: t.priority,
+        status: t.status,
+        title: t.title,
+        reporter: t.reporterId
+          ? { role: t.reporterRole, name: names.get(t.reporterId) ?? '' }
+          : null,
+        subject: this.subjectOf(t),
+        slaDueAt: t.slaDueAt,
+        overdue: isTicketOverdue(t, now),
+        createdAt: t.createdAt,
+        escalatedAt: t.escalatedAt,
+      })),
+    };
   }
 
-  async adminDetail(id: string) {
+  async adminDetail(id: string, now: Date = new Date()) {
     const t = await this.tickets.get(id);
     const job = await this.job(t.subjectType === 'order' ? 'FOOD' : 'PARCEL', t.subjectId);
     if (!job) throw new NotFoundException();
-    const [assets, refunded, names] = await Promise.all([
+    const [assets, refunded, users] = await Promise.all([
       this.prisma.uploadedAsset.findMany({ where: { id: { in: t.photos.map((p) => p.assetId) } } }),
       this.tickets.refundedFor(t.subjectType as 'order' | 'parcel', t.subjectId),
-      this.names([t.reporterId, job.customerId, job.courierId]),
+      this.usersById([t.reporterId, job.customerId, job.courierId, job.merchantId]),
     ]);
+    const name = (userId: string) => shortName(users.get(userId)?.name ?? '');
     const cap = this.capFor(t, job, refunded);
+    const actions = t.status === 'RESOLVED' ? [] : ticketActions(job, cap);
+    const customer = users.get(job.customerId);
+    const courier = job.courierId ? users.get(job.courierId) : undefined;
+    const owner = job.merchantId ? users.get(job.merchantId) : undefined;
     return {
       ...this.toReporterView(t),
       priority: t.priority,
       slaDueAt: t.slaDueAt,
+      overdue: isTicketOverdue(t, now),
+      escalatedAt: t.escalatedAt,
+      escalationNote: t.escalationNote,
       internalNote: t.internalNote,
+      refundFundedBy: t.refundFundedBy,
+      platformCovered: t.platformCovered,
       reporter: t.reporterId
-        ? { id: t.reporterId, role: t.reporterRole, name: names.get(t.reporterId) ?? '' }
+        ? { id: t.reporterId, role: t.reporterRole, name: name(t.reporterId) }
         : null,
       photos: assets.map((a) => this.uploads.privateUrl(a)),
       job: {
@@ -207,21 +256,81 @@ export class ReportsService {
         code: job.code,
         status: job.status,
         total: job.total,
-        customer: { id: job.customerId, name: names.get(job.customerId) ?? '' },
+        customer: { id: job.customerId, name: name(job.customerId) },
         shopName: job.shopName,
-        courier: job.courierId ? { id: job.courierId, name: names.get(job.courierId) ?? '' } : null,
+        courier: job.courierId ? { id: job.courierId, name: name(job.courierId) } : null,
         items: job.items.map((i) => ({ ...i, reported: t.itemIds.includes(i.id) })),
+      },
+      // Kontak lengkap (nama penuh, telepon E.164) — khusus admin untuk menghubungi pihak terkait.
+      contacts: {
+        customer: {
+          id: job.customerId,
+          name: customer?.name ?? '',
+          phone: customer?.phone ?? null,
+        },
+        courier: job.courierId
+          ? { id: job.courierId, name: courier?.name ?? '', phone: courier?.phone ?? null }
+          : null,
+        merchant: job.merchantId
+          ? {
+              id: job.merchantId,
+              name: job.shopName ?? owner?.name ?? '',
+              phone: job.shopPhone ?? owner?.phone ?? null,
+            }
+          : null,
       },
       refund: {
         maxRefund: cap,
         alreadyRefunded: refunded,
         suggestedFunder: this.suggestedFunder(t, job),
       },
-      allowedActions: t.status === 'RESOLVED' ? [] : this.allowedActions(job, cap),
+      allowedActions: actions,
+      impact: ticketImpact(actions, job, cap),
     };
   }
 
-  async resolve(adminId: string, ticketId: string, dto: ResolveInput): Promise<SupportTicket> {
+  /**
+   * "Eskalasi" (A05): IN_PROGRESS, prioritas HIGH, SLA dihitung ulang (30 menit) — hanya dari
+   * OPEN/IN_PROGRESS (409 TICKET_INVALID_STATE bila sudah selesai). Respons = detail tiket.
+   */
+  async escalate(adminId: string, ticketId: string, note?: string, now: Date = new Date()) {
+    const t = await this.tickets.get(ticketId);
+    if (!canEscalate(t.status)) throw this.ticketInvalid('Tiket sudah diselesaikan.');
+    const slaDueAt = new Date(now.getTime() + TICKET_SLA_MINUTES.HIGH * 60_000);
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.supportTicket.updateMany({
+        where: { id: ticketId, status: { in: [...ESCALATABLE_STATUSES] } },
+        data: {
+          status: 'IN_PROGRESS',
+          priority: 'HIGH',
+          slaDueAt,
+          escalatedAt: now,
+          escalationNote: note ?? null,
+        },
+      });
+      if (r.count !== 1) throw this.ticketInvalid('Tiket sudah diselesaikan.');
+      await this.audit.record(
+        {
+          actorId: adminId,
+          action: 'ticket.escalate',
+          entityType: 'ticket',
+          entityId: ticketId,
+          before: { status: t.status, priority: t.priority, slaDueAt: t.slaDueAt.toISOString() },
+          after: {
+            status: 'IN_PROGRESS',
+            priority: 'HIGH',
+            slaDueAt: slaDueAt.toISOString(),
+            note: note ?? null,
+          },
+        },
+        tx,
+      );
+    });
+    return this.adminDetail(ticketId, now);
+  }
+
+  /** Keputusan tiket. Respons = detail tiket (sama dengan GET /admin/tickets/:id). */
+  async resolve(adminId: string, ticketId: string, dto: ResolveInput) {
     const t = await this.tickets.get(ticketId);
     if (t.status === 'RESOLVED') throw this.ticketInvalid('Tiket sudah diselesaikan.');
     const kind: JobKind = t.subjectType === 'order' ? 'FOOD' : 'PARCEL';
@@ -232,7 +341,7 @@ export class ReportsService {
       job,
       await this.tickets.refundedFor(t.subjectType as 'order' | 'parcel', job.id),
     );
-    if (!this.allowedActions(job, cap).includes(dto.action)) {
+    if (!ticketActions(job, cap).includes(dto.action)) {
       throw this.ticketInvalid('Aksi ini tidak sesuai status pesanan.');
     }
 
@@ -280,6 +389,14 @@ export class ReportsService {
         const note = dto.message ?? `Dibatalkan admin dari ${t.code}`;
         if (kind === 'FOOD') await this.orders.adminCancel(adminId, job.id, note);
         else await this.parcels.adminCancel(adminId, job.id, note);
+      } else if (dto.action === 'REASSIGN_COURIER') {
+        // Pesan keputusan hanya diteruskan ke kurir lama bila dia sendiri pelapornya.
+        const note = t.reporterId === job.courierId ? (dto.message ?? null) : null;
+        if (kind === 'FOOD') {
+          await this.orders.adminUnassignCourier(adminId, job.id, job.courierId!, note);
+        } else {
+          await this.parcels.adminUnassignCourier(adminId, job.id, job.courierId!, note);
+        }
       }
     } catch (err) {
       await this.prisma.supportTicket.update({
@@ -308,10 +425,11 @@ export class ReportsService {
         fundedBy: funder,
         platformCovered: shares?.platform ?? null,
         job: job.code,
+        ...(dto.action === 'REASSIGN_COURIER' && { previousCourierId: job.courierId }),
       },
     });
     await this.notifyResolution(t, job, dto, funder, shares);
-    return this.tickets.get(ticketId);
+    return this.adminDetail(ticketId);
   }
 
   // ───────────── Internal ─────────────
@@ -421,7 +539,9 @@ export class ReportsService {
             ? `${t.code}: pesanan ${job.code} dibatalkan, dana dikembalikan.`
             : dto.action === 'COMPLETE_JOB'
               ? `${t.code}: pesanan ${job.code} diselesaikan admin.`
-              : `${t.code}: ${dto.message ?? 'laporan sudah ditinjau admin.'}`;
+              : dto.action === 'REASSIGN_COURIER'
+                ? `${t.code}: kurir ${job.code} diganti, kami mencarikan kurir lain.`
+                : `${t.code}: ${dto.message ?? 'laporan sudah ditinjau admin.'}`;
       const title =
         dto.action === 'NO_ACTION' ? 'Laporan kendala ditinjau' : 'Laporan kendala disetujui';
       await this.notifications.notify(
@@ -458,6 +578,7 @@ export class ReportsService {
     if (kind === 'FOOD') {
       const o = await this.ordersQuery.getById(id).catch(() => null);
       if (!o) return null;
+      const shop = await this.shops.pickupInfo(o.shopId);
       return {
         kind,
         id: o.id,
@@ -466,9 +587,13 @@ export class ReportsService {
         total: o.total,
         deliveredAt: o.deliveredAt,
         customerId: o.customerId,
-        merchantId: (await this.shops.pickupInfo(o.shopId)).ownerId,
+        merchantId: shop.ownerId,
         courierId: o.courierId,
         shopName: o.shopName,
+        shopPhone: shop.phone,
+        merchantEarning: o.merchantEarning,
+        courierEarning: o.courierEarning,
+        platformEarning: o.platformEarning,
         active: (ACTIVE_STATUSES as readonly string[]).includes(o.status),
         items: o.items.map((i) => ({
           id: i.id,
@@ -492,6 +617,10 @@ export class ReportsService {
       merchantId: null,
       courierId: p.courierId,
       shopName: null,
+      shopPhone: null,
+      merchantEarning: 0,
+      courierEarning: p.courierEarning,
+      platformEarning: p.platformEarning,
       active: (PARCEL_ACTIVE as readonly string[]).includes(p.status),
       items: [],
     };
@@ -504,20 +633,6 @@ export class ReportsService {
       itemsValue: reported.length ? reported.reduce((s, i) => s + i.lineTotal, 0) : null,
       alreadyRefunded,
     });
-  }
-
-  private allowedActions(job: JobView, cap: number): TicketResolution[] {
-    const actions: TicketResolution[] = [];
-    if (job.status === 'DELIVERED' && cap > 0) actions.push('REFUND');
-    if (
-      (job.kind === 'FOOD' && job.status === 'PICKED_UP') ||
-      (job.kind === 'PARCEL' && job.status === 'IN_TRANSIT')
-    ) {
-      actions.push('COMPLETE_JOB');
-    }
-    if (job.active) actions.push('CANCEL_JOB');
-    actions.push('NO_ACTION');
-    return actions;
   }
 
   private suggestedFunder(t: SupportTicket, job: JobView): Funder {
@@ -535,11 +650,7 @@ export class ReportsService {
       title: t.title,
       description: t.description,
       status: t.status,
-      subject: {
-        type: t.subjectType === 'order' ? 'FOOD' : 'PARCEL',
-        id: t.subjectId,
-        code: t.subjectCode,
-      },
+      subject: this.subjectOf(t),
       itemIds: t.itemIds,
       requestedRefund: t.requestedRefund,
       resolution: t.resolution,
@@ -550,10 +661,18 @@ export class ReportsService {
     };
   }
 
-  private async names(ids: (string | null)[]): Promise<Map<string, string>> {
+  private subjectOf(t: SupportTicket): { type: JobKind; id: string; code: string } {
+    return {
+      type: t.subjectType === 'order' ? 'FOOD' : 'PARCEL',
+      id: t.subjectId,
+      code: t.subjectCode,
+    };
+  }
+
+  private async usersById(ids: (string | null)[]): Promise<Map<string, User>> {
     const unique = [...new Set(ids.filter((x): x is string => !!x))];
     const users = await Promise.all(unique.map((id) => this.users.findById(id)));
-    return new Map(unique.map((id, i) => [id, shortName(users[i]?.name ?? '')]));
+    return new Map(users.filter((u): u is User => u !== null).map((u) => [u.id, u] as const));
   }
 
   private rule(category: TicketCategory, role: ReporterRole, kind: JobKind) {

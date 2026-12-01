@@ -333,13 +333,17 @@ describe('Kirim barang (e2e)', () => {
         .get('/api/v1/admin/tickets?status=OPEN&limit=100')
         .set('Authorization', admin)
         .expect(200);
-      const t = (tickets.body.items as { subjectId: string }[]).find((x) => x.subjectId === p.id);
+      const t = (tickets.body.items as { subject: { id: string } }[]).find(
+        (x) => x.subject.id === p.id,
+      );
       expect(t).toMatchObject({
         code: locked.body.details.ticketCode,
         category: 'PIN_LOCKED',
         priority: 'HIGH',
-        subjectType: 'parcel',
-        subjectCode: p.code,
+        reporter: null,
+        subject: { type: 'PARCEL', id: p.id, code: p.code },
+        overdue: false,
+        escalatedAt: null,
       });
       await http().get('/api/v1/admin/tickets').set('Authorization', s.token).expect(403);
       expect(await balances(ctx, s.token)).toMatchObject({ held: 18_000 }); // belum dibayarkan

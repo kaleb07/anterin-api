@@ -110,7 +110,7 @@ export class AdminTopupsController {
   @Get()
   @ApiOperation({ summary: 'Antrean top up (default menunggu verifikasi, terlama dulu)' })
   list(@Query() q: AdminTopupListQueryDto): Promise<Paginated<AdminTopupResponse>> {
-    return this.topups.adminList(q.status, q.page, q.limit);
+    return this.topups.adminList(q);
   }
 
   @Get(':id')

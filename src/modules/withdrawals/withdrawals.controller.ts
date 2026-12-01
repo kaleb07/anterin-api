@@ -89,7 +89,7 @@ export class AdminWithdrawalsController {
   @Get()
   @ApiOperation({ summary: 'Antrean penarikan (batas 1×24 jam terdekat dulu)' })
   list(@Query() q: AdminWithdrawalListQueryDto): Promise<Paginated<AdminWithdrawalResponse>> {
-    return this.withdrawals.adminList(q.status, q.page, q.limit);
+    return this.withdrawals.adminList(q);
   }
 
   @Get(':id')

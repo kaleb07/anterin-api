@@ -29,7 +29,11 @@ export class JobNotificationsListener {
   @OnEvent(JOB_STATUS_EVENT)
   async onJobStatus(e: JobStatusEvent): Promise<void> {
     try {
-      const notes = e.type === 'FOOD' ? await this.forOrder(e) : await this.forParcel(e);
+      const notes = e.courierUnassigned
+        ? await this.forUnassigned(e)
+        : e.type === 'FOOD'
+          ? await this.forOrder(e)
+          : await this.forParcel(e);
       const data = { type: e.type, id: e.id, code: e.code, status: e.status };
       for (const [userId, input] of notes) {
         if (userId) await this.notifications.notify(userId, { ...input, category: 'ORDER', data });
@@ -42,6 +46,53 @@ export class JobNotificationsListener {
   private async courierName(courierId: string | null): Promise<string> {
     if (!courierId) return 'Kurir';
     return shortName((await this.users.findById(courierId))?.name ?? 'Kurir');
+  }
+
+  /** Admin "Ganti kurir": kurir lama dilepas, pelanggan (& warung) diberi tahu kurir dicari ulang. */
+  private async forUnassigned(e: JobStatusEvent): Promise<Note[]> {
+    const old = e.courierUnassigned!;
+    const notes: Note[] = [
+      [
+        old.courierId,
+        {
+          type: 'job.reassigned',
+          title: 'Order dialihkan admin',
+          body: `${e.code} dialihkan ke kurir lain oleh tim Antarin. Pendapatan Rp0.`,
+        },
+      ],
+    ];
+    if (e.type === 'FOOD') {
+      const o = await this.orders.getById(e.id);
+      const merchantId = (await this.shops.pickupInfo(o.shopId)).ownerId;
+      notes.push(
+        [
+          o.customerId,
+          {
+            type: 'order.courier_reassigning',
+            title: 'Mencari kurir pengganti',
+            body: `Kami sedang mencarikan kurir lain untuk pesananmu di ${o.shopName}.`,
+          },
+        ],
+        [
+          merchantId,
+          {
+            type: 'order.courier_reassigning',
+            title: 'Kurir diganti',
+            body: `Kurir untuk ${o.code} sedang dicarikan pengganti.`,
+          },
+        ],
+      );
+    } else {
+      notes.push([
+        e.customerId,
+        {
+          type: 'parcel.courier_reassigning',
+          title: 'Mencari kurir pengganti',
+          body: `Kami sedang mencarikan kurir lain untuk kiriman ${e.code}.`,
+        },
+      ]);
+    }
+    return notes;
   }
 
   private async forOrder(e: JobStatusEvent): Promise<Note[]> {

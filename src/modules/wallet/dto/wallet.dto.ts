@@ -1,6 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { IsTrimmedString } from '@/common/validators';
 import { TopupStatus, WithdrawalStatus } from '@/infrastructure/prisma/generated/enums';
 
@@ -192,6 +202,8 @@ export class AdminWithdrawalResponse extends WithdrawalResponse {
   @ApiProperty({ description: 'Dana ditahan (termasuk penarikan ini)' }) currentHeld!: number;
   @ApiProperty({ nullable: true, type: Date, description: '"Penarikan sebelumnya"' })
   lastCompletedAt!: Date | null;
+  @ApiProperty({ description: 'Masih REQUESTED dan batas (dueAt) sudah lewat' })
+  overdue!: boolean;
 }
 
 // ───────────── Saldo & riwayat ─────────────
@@ -274,16 +286,61 @@ export class AdminListQueryDto {
   limit: number = 20;
 }
 
-export class AdminTopupListQueryDto extends AdminListQueryDto {
+const WIB_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const WIB_DATE_MESSAGE = 'Format tanggal YYYY-MM-DD.';
+
+/** Cari + rentang tanggal WIB (createdAt) untuk antrean admin. */
+class AdminSearchQueryDto extends AdminListQueryDto {
+  @ApiPropertyOptional({
+    maxLength: 100,
+    description:
+      'Top up: kode TU-, nama/email pengguna, atau nominal persis (totalAmount) bila angka. ' +
+      'Penarikan: kode WD-, nama pengguna, atau nama pemilik rekening.',
+  })
+  @IsOptional()
+  @IsTrimmedString(1, 100)
+  q?: string;
+
+  @ApiPropertyOptional({ example: '2026-11-01', description: 'Tanggal WIB (inklusif), createdAt' })
+  @IsOptional()
+  @Matches(WIB_DATE, { message: WIB_DATE_MESSAGE })
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-11-30', description: 'Tanggal WIB (inklusif), createdAt' })
+  @IsOptional()
+  @Matches(WIB_DATE, { message: WIB_DATE_MESSAGE })
+  to?: string;
+}
+
+export class AdminTopupListQueryDto extends AdminSearchQueryDto {
   @ApiPropertyOptional({ enum: TopupStatus, default: TopupStatus.AWAITING_REVIEW })
   @IsOptional()
   @IsIn(Object.values(TopupStatus))
   status: TopupStatus = TopupStatus.AWAITING_REVIEW;
 }
 
-export class AdminWithdrawalListQueryDto extends AdminListQueryDto {
+export class AdminWithdrawalListQueryDto extends AdminSearchQueryDto {
   @ApiPropertyOptional({ enum: WithdrawalStatus, default: WithdrawalStatus.REQUESTED })
   @IsOptional()
   @IsIn(Object.values(WithdrawalStatus))
   status: WithdrawalStatus = WithdrawalStatus.REQUESTED;
+
+  @ApiPropertyOptional({ enum: ['CUSTOMER', 'MERCHANT', 'COURIER'] })
+  @IsOptional()
+  @IsIn(['CUSTOMER', 'MERCHANT', 'COURIER'])
+  role?: 'CUSTOMER' | 'MERCHANT' | 'COURIER';
+
+  @ApiPropertyOptional({
+    description: 'true = hanya penarikan REQUESTED yang lewat batas SLA (dueAt < sekarang)',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' || value === true
+      ? true
+      : value === 'false' || value === false
+        ? false
+        : value,
+  )
+  @IsBoolean({ message: 'overdue harus true atau false.' })
+  overdue?: boolean;
 }

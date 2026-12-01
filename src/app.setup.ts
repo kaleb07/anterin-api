@@ -33,7 +33,8 @@ export function configureApp(app: NestExpressApplication): AppConfig {
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', REQUEST_ID_HEADER],
-    exposedHeaders: [REQUEST_ID_HEADER],
+    // Content-Disposition: nama file unduhan CSV ledger admin bisa dibaca FE.
+    exposedHeaders: [REQUEST_ID_HEADER, 'Content-Disposition'],
     maxAge: 600,
   });
 

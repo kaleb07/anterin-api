@@ -336,6 +336,42 @@ describe('TrackingService.onJobStatus: job:cancelled ke kurir yang ditugaskan', 
     );
   });
 
+  it('kurir dilepas admin ("Ganti kurir") → job:cancelled ADMIN/REASSIGNED ke kurir lama + status ke room', async () => {
+    const t = setup();
+    await t.redis.set(`courier:jobs:${COURIER}`, '[]');
+    await t.redis.set(`eta:last:PARCEL:${PARCEL}`, JSON.stringify(etaOf('PICKUP')));
+    await t.svc.onJobStatus(
+      event({
+        status: 'SEARCHING_COURIER',
+        prevStatus: 'ASSIGNED',
+        courierId: null,
+        courierUnassigned: { courierId: COURIER, stage: 'AT_PICKUP', note: 'Ban bocor' },
+      }),
+    );
+    expect(t.realtime.toUser).toHaveBeenCalledWith(COURIER, 'job:cancelled', {
+      type: 'PARCEL',
+      id: PARCEL,
+      code: 'ANT-1',
+      cancelledBy: 'ADMIN',
+      reason: 'REASSIGNED',
+      note: 'Ban bocor',
+      at: at.toISOString(),
+      stageAtCancel: 'AT_PICKUP',
+    });
+    expect(t.realtime.toJob).toHaveBeenCalledWith(
+      'PARCEL',
+      PARCEL,
+      'status',
+      expect.objectContaining({
+        status: 'SEARCHING_COURIER',
+        courierAssigned: false,
+        courierUnassigned: true,
+      }),
+    );
+    expect(t.redis.data.has(`courier:jobs:${COURIER}`)).toBe(false);
+    expect(t.redis.data.has(`eta:last:PARCEL:${PARCEL}`)).toBe(false);
+  });
+
   it('tanpa kurir / bukan pembatalan / penugasan → tidak ada job:cancelled', async () => {
     const t = setup();
     await t.svc.onJobStatus(event({ courierId: null }));

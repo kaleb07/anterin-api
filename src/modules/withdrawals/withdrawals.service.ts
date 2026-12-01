@@ -22,6 +22,11 @@ import type {
   CreateWithdrawalDto,
   WithdrawalResponse,
 } from '@/modules/wallet/dto/wallet.dto';
+import {
+  type AdminWithdrawalFilter,
+  adminWithdrawalWhere,
+  isWithdrawalOverdue,
+} from './withdrawal-filters';
 
 type WithdrawalWithProof = Withdrawal & { proof: UploadedAsset | null };
 
@@ -131,11 +136,10 @@ export class WithdrawalsService {
   // ───────────── Admin (A04) ─────────────
 
   async adminList(
-    status: WithdrawalStatus,
-    page: number,
-    limit: number,
+    q: AdminWithdrawalFilter & { page: number; limit: number },
   ): Promise<Paginated<AdminWithdrawalResponse>> {
-    const where = { status };
+    const { page, limit } = q;
+    const where = adminWithdrawalWhere(q);
     const [rows, total] = await Promise.all([
       this.prisma.withdrawal.findMany({
         where,
@@ -315,6 +319,7 @@ export class WithdrawalsService {
       currentAvailable: balances.available,
       currentHeld: balances.held,
       lastCompletedAt: last?.processedAt ?? null,
+      overdue: isWithdrawalOverdue(w),
     };
   }
 

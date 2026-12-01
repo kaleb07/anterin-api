@@ -3,7 +3,12 @@ import { HttpStatus, Inject, Injectable, Logger, NotFoundException } from '@nest
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Queue } from 'bullmq';
 import { runInBackground } from '@/common/background/background-tasks';
-import { JOB_STATUS_EVENT, type JobStatusEvent } from '@/common/events/job-events';
+import {
+  COURIER_UNASSIGNED_NOTE,
+  type CourierUnassigned,
+  JOB_STATUS_EVENT,
+  type JobStatusEvent,
+} from '@/common/events/job-events';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
 import {
@@ -42,6 +47,7 @@ import {
   PARCEL_SIZES,
   PIN_MAX_ATTEMPTS,
   nextParcelStatus,
+  parcelCourierStage,
   parcelFee,
   parcelSettlementLines,
   splitParcel,
@@ -319,6 +325,65 @@ export class ParcelsService {
   }
 
   /**
+   * Keputusan tiket "Ganti kurir": hanya sebelum paket diambil (ASSIGNED). Kurir & waktu tiba
+   * dilepas, kiriman kembali SEARCHING_COURIER dengan batas pencarian baru (dispatch mengulang
+   * pencarian tanpa kurir lama; tanpa kurir sampai batas → NO_COURIER + refund seperti biasa).
+   */
+  async adminUnassignCourier(
+    adminId: string,
+    id: string,
+    courierId: string,
+    note: string | null = null,
+    now: Date = new Date(),
+  ): Promise<Parcel> {
+    const timeouts = await this.settings.get('operations.timeouts');
+    const searchDeadline = new Date(now.getTime() + timeouts.courierSearchMinutes * 60_000);
+    const { before, after } = await this.prisma.$transaction(async (tx) => {
+      const p = await tx.parcel.findUnique({ where: { id } });
+      if (!p) throw new NotFoundException();
+      const r = await tx.parcel.updateMany({
+        where: { id, courierId, status: 'ASSIGNED' },
+        data: {
+          status: 'SEARCHING_COURIER',
+          courierId: null,
+          assignedAt: null,
+          arrivedAtPickupAt: null,
+          searchDeadline,
+        },
+      });
+      if (r.count !== 1) throw this.invalid(p.status);
+      await tx.parcelEvent.create({
+        data: {
+          parcelId: id,
+          fromStatus: p.status,
+          toStatus: 'SEARCHING_COURIER',
+          actorId: adminId,
+          actorRole: 'ADMIN',
+          note: `${COURIER_UNASSIGNED_NOTE}${courierId}`,
+        },
+      });
+      return { before: p, after: await tx.parcel.findUniqueOrThrow({ where: { id } }) };
+    });
+    await this.removeJob(`parcel-expire-${id}`);
+    await this.queue.add(
+      'expire-search',
+      { parcelId: id },
+      {
+        delay: Math.max(0, searchDeadline.getTime() - Date.now()),
+        jobId: `parcel-expire-${id}`,
+        removeOnComplete: true,
+        removeOnFail: 100,
+      },
+    );
+    this.emit(after, before.status, false, {
+      courierId,
+      stage: parcelCourierStage(before),
+      note,
+    });
+    return after;
+  }
+
+  /**
    * "Serahkan (PIN)": selesai hanya bila PIN cocok. Salah → percobaan bertambah (tersimpan walau
    * request gagal); salah ke-5 → terkunci + tiket otomatis prioritas tinggi. Foto bukti serah
    * terima opsional (DELIVERY_PROOF) diverifikasi SEBELUM PIN dicek agar unggahan yang salah tidak
@@ -524,7 +589,12 @@ export class ParcelsService {
     return updated;
   }
 
-  private emit(p: Parcel, prevStatus: string | null, courierAssigned = false): void {
+  private emit(
+    p: Parcel,
+    prevStatus: string | null,
+    courierAssigned = false,
+    courierUnassigned?: CourierUnassigned,
+  ): void {
     const event: JobStatusEvent = {
       type: 'PARCEL',
       id: p.id,
@@ -534,6 +604,7 @@ export class ParcelsService {
       courierId: p.courierId,
       customerId: p.senderId,
       courierAssigned,
+      ...(courierUnassigned && { courierUnassigned }),
       at: new Date(),
     };
     // Listener (chat, dispatch, notifikasi, tracking) tidak ditunggu request, tetapi dilacak agar

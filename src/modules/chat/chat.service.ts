@@ -75,7 +75,7 @@ export function channelPair(
 /**
  * Chat per pesanan (07, M11, K05): pelanggan↔kurir, pelanggan↔warung, dan kurir↔warung (pesanan
  * makanan). Disimpan di DB, didorong lewat socket event `chat:message`, dan ditutup otomatis saat
- * pesanan/kiriman berakhir. Kurir yang diganti kehilangan akses ke chat kurir↔warung.
+ * pesanan/kiriman berakhir. Kurir yang dilepas/diganti kehilangan akses ke kanal kurir.
  */
 @Injectable()
 export class ChatService {
@@ -125,8 +125,8 @@ export class ChatService {
         partnerId,
         closedAt: p.ended ? new Date() : null,
       },
-      // Kurir↔warung selalu mengikuti kurir yang sedang ditugaskan.
-      update: channel === 'COURIER_MERCHANT' ? { partnerId } : {},
+      // Kanal kurir (pelanggan↔kurir, kurir↔warung) selalu mengikuti kurir yang sedang ditugaskan.
+      update: isCourierChannel(channel) ? { partnerId } : {},
     });
     return (await this.toThreads(userId, [thread]))[0];
   }
@@ -137,7 +137,7 @@ export class ChatService {
       orderBy: [{ lastMessageAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
       take: 100,
     });
-    return this.toThreads(userId, threads);
+    return this.toThreads(userId, await this.withoutReplacedCourier(userId, threads));
   }
 
   async messages(
@@ -169,13 +169,30 @@ export class ChatService {
         [{ field: 'body', messages: [`Pesan 1–${CHAT_MAX_LENGTH} karakter.`] }],
       );
     }
-    if (thread.closedAt || (await this.participants(thread.jobType, thread.jobId))?.ended) {
+    const p = thread.closedAt ? null : await this.participants(thread.jobType, thread.jobId);
+    if (thread.closedAt || p?.ended) {
       if (!thread.closedAt) await this.close(thread.jobType, thread.jobId);
       throw new AppException(
         ErrorCode.CHAT_CLOSED,
         'Chat ditutup karena pesanan sudah selesai.',
         HttpStatus.CONFLICT,
       );
+    }
+    // Kanal kurir: kurir dilepas admin ("Ganti kurir") → tunggu kurir baru; kurir baru sudah
+    // ditugaskan tapi thread belum dipindah → pindahkan dulu agar pesan tidak ke kurir lama.
+    if (p && isCourierChannel(thread.channel) && p.courierId !== thread.partnerId) {
+      if (!p.courierId) {
+        throw new AppException(
+          ErrorCode.CHAT_UNAVAILABLE,
+          'Kurir belum ditugaskan.',
+          HttpStatus.CONFLICT,
+        );
+      }
+      await this.prisma.chatThread.update({
+        where: { id: thread.id },
+        data: { partnerId: p.courierId },
+      });
+      thread.partnerId = p.courierId;
     }
     const rateKey = `chat:rate:${user.id}`;
     const count = await this.redis.incr(rateKey);
@@ -223,22 +240,24 @@ export class ChatService {
   /** Pesanan/kiriman berakhir → chat ditutup (07: "chat ditutup"). */
   @OnEvent(JOB_STATUS_EVENT)
   async onJobStatus(e: JobStatusEvent): Promise<void> {
-    if (e.type === 'FOOD' && e.courierAssigned && e.courierId) {
-      await this.rebindCourier(e.id, e.courierId);
+    if (e.courierAssigned && e.courierId) {
+      await this.rebindCourier(e.type, e.id, e.courierId);
     }
+    if (e.courierUnassigned) await this.detachCourier(e.type, e.id, e.courierUnassigned.courierId);
     if (isEnded(e.type, e.status)) await this.close(e.type, e.id);
   }
 
   /**
-   * Kurir (baru) ditugaskan: chat kurir↔warung dipindah ke kurir itu. Kurir lama tidak lagi
-   * peserta (daftar & akses 404) dan menerima `chat:closed` agar layar chatnya ditutup.
+   * Kurir (baru) ditugaskan: kanal kurir (pelanggan↔kurir, kurir↔warung) dipindah ke kurir itu.
+   * Kurir lama tidak lagi peserta (daftar & akses 404) dan menerima `chat:closed` agar layar
+   * chatnya ditutup.
    */
-  async rebindCourier(orderId: string, courierId: string): Promise<void> {
+  async rebindCourier(type: JobType, jobId: string, courierId: string): Promise<void> {
     const stale = await this.prisma.chatThread.findMany({
       where: {
-        jobType: 'FOOD',
-        jobId: orderId,
-        channel: 'COURIER_MERCHANT',
+        jobType: type,
+        jobId,
+        channel: { in: [...COURIER_CHANNELS] },
         partnerId: { not: courierId },
       },
     });
@@ -246,6 +265,22 @@ export class ChatService {
       await this.prisma.chatThread.update({ where: { id }, data: { partnerId: courierId } });
       this.realtime.toUser(oldCourierId, 'chat:closed', { threadId: id });
     }
+  }
+
+  /**
+   * Kurir dilepas admin ("Ganti kurir"): kurir lama langsung kehilangan akses (lihat `ownedThread`
+   * & `list`) dan menerima `chat:closed`; thread dipindah ke kurir baru saat penugasan berikutnya.
+   */
+  async detachCourier(type: JobType, jobId: string, oldCourierId: string): Promise<void> {
+    const threads = await this.prisma.chatThread.findMany({
+      where: {
+        jobType: type,
+        jobId,
+        channel: { in: [...COURIER_CHANNELS] },
+        partnerId: oldCourierId,
+      },
+    });
+    for (const t of threads) this.realtime.toUser(oldCourierId, 'chat:closed', { threadId: t.id });
   }
 
   private async close(type: JobType, jobId: string): Promise<void> {
@@ -268,12 +303,31 @@ export class ChatService {
       where: { id: threadId, OR: [{ customerId: userId }, { partnerId: userId }] },
     });
     if (!t) throw new NotFoundException();
-    // Kurir↔warung: kurir harus masih yang ditugaskan (jaga-jaga bila pemindahan belum terjadi).
-    if (t.channel === 'COURIER_MERCHANT' && t.partnerId === userId) {
+    // Kanal kurir: kurir harus masih yang ditugaskan (kurir dilepas/diganti → 404).
+    if (isCourierChannel(t.channel) && t.partnerId === userId) {
       const p = await this.participants(t.jobType, t.jobId);
       if (p?.courierId !== userId) throw new NotFoundException();
     }
     return t;
+  }
+
+  /** Daftar chat kurir: buang kanal kurir dari pekerjaan yang kurirnya sudah bukan dia lagi. */
+  private async withoutReplacedCourier(userId: string, threads: ChatThread[]) {
+    const mine = threads.filter((t) => t.partnerId === userId && isCourierChannel(t.channel));
+    if (!mine.length) return threads;
+    const ids = (type: JobType) => mine.filter((t) => t.jobType === type).map((t) => t.jobId);
+    const [orders, parcels] = await Promise.all([
+      this.prisma.order.findMany({
+        where: { id: { in: ids('FOOD') } },
+        select: { id: true, courierId: true },
+      }),
+      this.prisma.parcel.findMany({
+        where: { id: { in: ids('PARCEL') } },
+        select: { id: true, courierId: true },
+      }),
+    ]);
+    const courierOf = new Map([...orders, ...parcels].map((j) => [j.id, j.courierId] as const));
+    return threads.filter((t) => !mine.includes(t) || courierOf.get(t.jobId) === userId);
   }
 
   private async participants(type: JobType, jobId: string): Promise<Participants | null> {
@@ -350,6 +404,13 @@ export class ChatService {
       }),
     );
   }
+}
+
+/** Kanal yang pesertanya kurir yang sedang ditugaskan (kolom partnerId). */
+export const COURIER_CHANNELS: readonly ChatChannel[] = ['CUSTOMER_COURIER', 'COURIER_MERCHANT'];
+
+export function isCourierChannel(channel: ChatChannel): boolean {
+  return COURIER_CHANNELS.includes(channel);
 }
 
 function isEnded(type: JobType, status: string): boolean {

@@ -3,7 +3,12 @@ import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/commo
 import { OnEvent } from '@nestjs/event-emitter';
 import type { Queue } from 'bullmq';
 import { ErrorCode } from '@/common/constants/error-codes';
-import { JOB_STATUS_EVENT, type JobStatusEvent, type JobType } from '@/common/events/job-events';
+import {
+  COURIER_UNASSIGNED_NOTE,
+  JOB_STATUS_EVENT,
+  type JobStatusEvent,
+  type JobType,
+} from '@/common/events/job-events';
 import { AppException } from '@/common/exceptions/app.exception';
 import { isPrismaKnownError } from '@/common/filters/prisma-error.mapper';
 import type { LatLng } from '@/common/utils/geo';
@@ -52,6 +57,16 @@ interface DispatchJob {
   parcel: OfferParcelInfo | null;
 }
 
+/**
+ * Kurir dilepas admin ("Ganti kurir"): cari ulang sekarang bila pekerjaan memang sedang mencari
+ * kurir — makanan COOKING/READY (ACCEPTED menunggu "Mulai masak"), kiriman SEARCHING_COURIER.
+ */
+export function restartsSearch(type: JobType, status: string): boolean {
+  return type === 'FOOD'
+    ? status === 'COOKING' || status === 'READY'
+    : status === 'SEARCHING_COURIER';
+}
+
 export interface DispatchJobData {
   type?: JobType;
   id?: string;
@@ -88,7 +103,8 @@ export class DispatchService {
   async onJobStatus(e: JobStatusEvent): Promise<void> {
     const start =
       (e.type === 'PARCEL' && e.status === 'SEARCHING_COURIER' && e.prevStatus === null) ||
-      (e.type === 'FOOD' && e.status === 'COOKING' && !e.courierId);
+      (e.type === 'FOOD' && e.status === 'COOKING' && !e.courierId) ||
+      (!!e.courierUnassigned && restartsSearch(e.type, e.status));
     if (start) await this.kick(e.type, e.id);
     if (e.courierAssigned || TERMINAL[e.type].includes(e.status)) {
       await this.closeOpenOffers(e.type, e.id);
@@ -127,7 +143,11 @@ export class DispatchService {
       },
       select: { courierId: true },
     });
-    const excluded = new Set(tried.map((t) => t.courierId));
+    // + kurir yang pernah dilepas admin dari pekerjaan ini ("Ganti kurir"), tanpa batas waktu.
+    const excluded = new Set([
+      ...tried.map((t) => t.courierId),
+      ...(await this.unassignedCouriers(type, id)),
+    ]);
 
     for (const radiusKm of SEARCH_RADII_KM) {
       const nearby = (await this.presence.nearby(job.pickup, radiusKm)).filter(
@@ -306,6 +326,22 @@ export class DispatchService {
     });
     for (const o of open)
       this.realtime.toUser(o.courierId, 'offer:closed', { offerId: o.id, reason: 'UNAVAILABLE' });
+  }
+
+  /** Kurir yang dilepas admin dari pekerjaan ini (jejak `COURIER_UNASSIGNED:<courierId>`). */
+  async unassignedCouriers(type: JobType, id: string): Promise<string[]> {
+    const where = { note: { startsWith: COURIER_UNASSIGNED_NOTE } };
+    const rows =
+      type === 'FOOD'
+        ? await this.prisma.orderEvent.findMany({
+            where: { orderId: id, ...where },
+            select: { note: true },
+          })
+        : await this.prisma.parcelEvent.findMany({
+            where: { parcelId: id, ...where },
+            select: { note: true },
+          });
+    return rows.map((r) => r.note!.slice(COURIER_UNASSIGNED_NOTE.length)).filter(Boolean);
   }
 
   private async ownedOffer(courierId: string, offerId: string): Promise<DispatchOffer> {

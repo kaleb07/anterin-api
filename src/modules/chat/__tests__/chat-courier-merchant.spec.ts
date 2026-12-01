@@ -182,9 +182,69 @@ describe('ChatService – kanal kurir ↔ warung', () => {
     expect(t.stored[0].partnerId).toBe(NEW_COURIER);
   });
 
-  it('kanal pelanggan tidak ikut dipindah (update kosong)', async () => {
+  it('kanal pelanggan↔warung tidak ikut dipindah (update kosong)', async () => {
+    const t = setup({ courierId: COURIER });
+    await t.svc.open(CUSTOMER, 'FOOD', ORDER, 'CUSTOMER_MERCHANT');
+    expect(t.upsert.mock.calls[0][0].update).toEqual({});
+  });
+
+  it('kanal pelanggan↔kurir mengikuti kurir yang sedang ditugaskan', async () => {
     const t = setup({ courierId: COURIER });
     await t.svc.open(CUSTOMER, 'FOOD', ORDER, 'CUSTOMER_COURIER');
-    expect(t.upsert.mock.calls[0][0].update).toEqual({});
+    expect(t.upsert.mock.calls[0][0].update).toEqual({ partnerId: COURIER });
+  });
+});
+
+describe('ChatService – kurir dilepas admin ("Ganti kurir")', () => {
+  const unassigned = {
+    type: 'FOOD' as const,
+    id: ORDER,
+    code: 'ANT-1',
+    status: 'COOKING',
+    prevStatus: 'COOKING',
+    courierId: null,
+    customerId: CUSTOMER,
+    courierAssigned: false,
+    courierUnassigned: { courierId: COURIER, stage: 'TO_PICKUP' as const, note: null },
+    at: new Date(),
+  };
+
+  it('kurir lama menerima chat:closed dan kehilangan akses kanal pelanggan↔kurir', async () => {
+    const t = setup({ courierId: null });
+    t.stored.push(
+      thread({ channel: 'CUSTOMER_COURIER', customerId: CUSTOMER, partnerId: COURIER }),
+    );
+    await t.svc.onJobStatus(unassigned);
+    expect(t.toUser).toHaveBeenCalledWith(COURIER, 'chat:closed', { threadId: 'th1' });
+    expect(await errorOf(t.svc.messages(COURIER, 'th1', { limit: 50 }))).toBeInstanceOf(
+      NotFoundException,
+    );
+    // Pelanggan tetap bisa membaca riwayat.
+    await expect(t.svc.messages(CUSTOMER, 'th1', { limit: 50 })).resolves.toEqual([]);
+  });
+
+  it('pelanggan mengirim pesan saat kurir belum diganti → 409 CHAT_UNAVAILABLE', async () => {
+    const t = setup({ courierId: null });
+    t.stored.push(
+      thread({ channel: 'CUSTOMER_COURIER', customerId: CUSTOMER, partnerId: COURIER }),
+    );
+    const err = await errorOf(
+      t.svc.send({ id: CUSTOMER, role: 'CUSTOMER' }, 'th1', 'Halo, kurirnya siapa?'),
+    );
+    expect((err as AppException).code).toBe('CHAT_UNAVAILABLE');
+  });
+
+  it('kurir baru ditugaskan → kanal pelanggan↔kurir dipindah ke kurir baru', async () => {
+    const t = setup({ courierId: NEW_COURIER });
+    t.stored.push(
+      thread({ channel: 'CUSTOMER_COURIER', customerId: CUSTOMER, partnerId: COURIER }),
+    );
+    await t.svc.onJobStatus({
+      ...unassigned,
+      courierId: NEW_COURIER,
+      courierAssigned: true,
+      courierUnassigned: undefined,
+    });
+    expect(t.stored[0].partnerId).toBe(NEW_COURIER);
   });
 });

@@ -1244,6 +1244,8 @@ enum TicketResolution {
   /// "Batalkan pesanan": semua dana kembali ke pelanggan.
   CANCEL_JOB
   NO_ACTION
+  /// "Ganti kurir": kurir dilepas sebelum pesanan diambil, dispatch mencari kurir lain.
+  REASSIGN_COURIER
 }
 
 enum RefundFunder {
@@ -1297,6 +1299,10 @@ model SupportTicket {
   slaDueAt        DateTime          @map("sla_due_at")
   resolvedAt      DateTime?         @map("resolved_at")
   resolvedById    String?           @map("resolved_by_id")
+  /// "Eskalasi" admin (A05): status IN_PROGRESS, prioritas HIGH, SLA dihitung ulang 30 menit.
+  escalatedAt     DateTime?         @map("escalated_at")
+  /// Catatan eskalasi (1–300 karakter, hanya admin).
+  escalationNote  String?           @map("escalation_note")
   createdAt       DateTime          @default(now()) @map("created_at")
   updatedAt       DateTime          @updatedAt @map("updated_at")
 

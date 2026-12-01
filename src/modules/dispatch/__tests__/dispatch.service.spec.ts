@@ -10,7 +10,7 @@ import type { ParcelsService } from '@/modules/parcels/parcels.service';
 import type { SettingsService } from '@/modules/settings/settings.service';
 import type { ShopsService } from '@/modules/shops/shops.service';
 import type { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
-import { type DispatchJobData, DispatchService } from '../dispatch.service';
+import { type DispatchJobData, DispatchService, restartsSearch } from '../dispatch.service';
 
 const NOW = new Date('2026-12-02T05:00:00Z');
 const OFFER = {
@@ -103,7 +103,7 @@ function setup(online = true) {
     {} as SettingsService,
     { add: jest.fn() } as unknown as Queue<DispatchJobData>,
   );
-  return { svc, prisma, orders };
+  return { svc, prisma, orders, queue: (svc as unknown as { queue: { add: jest.Mock } }).queue };
 }
 
 describe('DispatchService', () => {
@@ -160,5 +160,123 @@ describe('DispatchService', () => {
       parcel: { size: 'MEDIUM', sizeLabel: 'Sedang', weightKg: 2, goodsType: 'DOCUMENT' },
     });
     expect(offer).not.toHaveProperty('items');
+  });
+});
+
+describe('Dispatch – kurir dilepas admin ("Ganti kurir")', () => {
+  const event = (type: 'FOOD' | 'PARCEL', status: string, prevStatus = status) => ({
+    type,
+    id: 'j1',
+    code: 'ANT-9',
+    status,
+    prevStatus,
+    courierId: null,
+    customerId: 'c1',
+    courierAssigned: false,
+    courierUnassigned: { courierId: 'k1', stage: 'TO_PICKUP' as const, note: null },
+    at: NOW,
+  });
+
+  it('restartsSearch: makanan COOKING/READY & kiriman SEARCHING_COURIER', () => {
+    expect(restartsSearch('FOOD', 'COOKING')).toBe(true);
+    expect(restartsSearch('FOOD', 'READY')).toBe(true);
+    expect(restartsSearch('FOOD', 'ACCEPTED')).toBe(false);
+    expect(restartsSearch('PARCEL', 'SEARCHING_COURIER')).toBe(true);
+  });
+
+  it.each([
+    ['FOOD', 'READY', 'READY', 1],
+    ['FOOD', 'COOKING', 'COOKING', 1],
+    ['FOOD', 'ACCEPTED', 'ACCEPTED', 0],
+    ['PARCEL', 'SEARCHING_COURIER', 'ASSIGNED', 1],
+  ] as const)('%s %s → pencarian dimulai %d×', async (type, status, prev, kicks) => {
+    const t = setup();
+    await t.svc.onJobStatus(event(type, status, prev));
+    expect(t.queue.add).toHaveBeenCalledTimes(kicks);
+    if (kicks) expect(t.queue.add.mock.calls[0][1]).toEqual({ type, id: 'j1' });
+  });
+
+  it('kurir yang pernah dilepas dari pekerjaan ini dikecualikan (dari jejak status)', async () => {
+    const t = setup();
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([{ note: 'COURIER_UNASSIGNED:k1' }, { note: 'COURIER_UNASSIGNED:k7' }]);
+    Object.assign(t.prisma, { orderEvent: { findMany }, parcelEvent: { findMany } });
+    await expect(t.svc.unassignedCouriers('FOOD', 'o1')).resolves.toEqual(['k1', 'k7']);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { orderId: 'o1', note: { startsWith: 'COURIER_UNASSIGNED:' } },
+      select: { note: true },
+    });
+    await t.svc.unassignedCouriers('PARCEL', 'p1');
+    expect(findMany.mock.calls[1][0].where).toMatchObject({ parcelId: 'p1' });
+  });
+});
+
+describe('Dispatch – pencarian ulang tanpa kurir lama', () => {
+  function searchSetup(type: 'FOOD' | 'PARCEL') {
+    const base = setup();
+    const create = jest.fn((args: { data: Record<string, unknown> }) =>
+      Promise.resolve({ ...OFFER, ...args.data, id: 'offer2', jobType: type }),
+    );
+    const eventRows = [{ note: 'COURIER_UNASSIGNED:k1' }];
+    Object.assign(base.prisma, {
+      dispatchOffer: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        create,
+      },
+      orderEvent: { findMany: jest.fn().mockResolvedValue(type === 'FOOD' ? eventRows : []) },
+      parcelEvent: { findMany: jest.fn().mockResolvedValue(type === 'PARCEL' ? eventRows : []) },
+    });
+    const presence = {
+      // k1 (kurir lama) paling dekat — tetap tidak boleh ditawari lagi.
+      nearby: jest.fn().mockResolvedValue([
+        { id: 'k1', distanceMeters: 100 },
+        { id: 'k2', distanceMeters: 900 },
+      ]),
+    };
+    const workAreas = {
+      eligibleForPickup: jest.fn((free: { id: string }[]) =>
+        Promise.resolve(new Map(free.map((c) => [c.id, { primary: true }]))),
+      ),
+    };
+    const internals = base.svc as unknown as Record<string, unknown>;
+    internals.presence = presence;
+    internals.workAreas = workAreas;
+    internals.settings = { get: jest.fn().mockResolvedValue({ offerTimeoutSec: 20 }) };
+    internals.parcelsQuery = {
+      ...(internals.parcelsQuery as object),
+      busyCourierIds: jest.fn().mockResolvedValue([]),
+    };
+    internals.ordersQuery = {
+      ...(internals.ordersQuery as object),
+      busyCourierIds: jest.fn().mockResolvedValue([]),
+    };
+    return { ...base, create, presence, workAreas };
+  }
+
+  it.each(['FOOD', 'PARCEL'] as const)(
+    '%s: kurir yang dilepas admin dilewati walau paling dekat',
+    async (type) => {
+      const t = searchSetup(type);
+      const offer = await t.svc.search(type, type === 'FOOD' ? 'o1' : 'p1', NOW);
+      expect(offer).toMatchObject({ courierId: 'k2' });
+      expect(t.create).toHaveBeenCalledTimes(1);
+      expect(t.workAreas.eligibleForPickup.mock.calls[0][0]).toEqual([
+        { id: 'k2', distanceMeters: 900 },
+      ]);
+    },
+  );
+
+  it('hanya kurir lama yang ada di sekitar → tidak ada tawaran, pencarian dijadwal ulang', async () => {
+    const t = searchSetup('FOOD');
+    t.presence.nearby.mockResolvedValue([{ id: 'k1', distanceMeters: 100 }]);
+    await expect(t.svc.search('FOOD', 'o1', NOW)).resolves.toBeNull();
+    expect(t.create).not.toHaveBeenCalled();
+    expect(t.queue.add).toHaveBeenCalledWith(
+      'search',
+      { type: 'FOOD', id: 'o1' },
+      expect.objectContaining({ delay: expect.any(Number) as number }),
+    );
   });
 });
