@@ -71,8 +71,10 @@ export const ErrorCode = {
   /** 409 – keputusan admin tidak konsisten (mis. setujui padahal ada item ditolak). */
   REVIEW_INVALID: 'REVIEW_INVALID',
   SHOP_NOT_FOUND: 'SHOP_NOT_FOUND',
-  /** 409 – warung tutup / di luar jam / belum aktif (dipakai checkout). details: { reason, nextOpenAt } */
+  /** 409 – warung tutup / di luar jam / libur / istirahat / belum aktif (dipakai checkout). details: { reason, nextOpenAt } */
   SHOP_CLOSED: 'SHOP_CLOSED',
+  /** 409 – pesanan berjalan warung sudah mencapai batas (maxActiveOrders); coba lagi nanti. */
+  SHOP_BUSY: 'SHOP_BUSY',
   MENU_ITEM_UNAVAILABLE: 'MENU_ITEM_UNAVAILABLE',
   MENU_CATEGORY_IN_USE: 'MENU_CATEGORY_IN_USE',
 

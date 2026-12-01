@@ -32,7 +32,11 @@ export class OpenChatDto {
   @IsString()
   jobId!: string;
 
-  @ApiProperty({ enum: ChatChannel, description: 'Pelanggan↔kurir atau pelanggan↔warung' })
+  @ApiProperty({
+    enum: ChatChannel,
+    description:
+      'Pelanggan↔kurir, pelanggan↔warung, atau kurir↔warung (COURIER_MERCHANT, hanya FOOD)',
+  })
   @IsIn(Object.values(ChatChannel))
   channel!: ChatChannel;
 }
@@ -76,7 +80,9 @@ export class ChatController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Buka chat untuk pesanan/kiriman (dibuat bila belum ada)',
-    description: '409 CHAT_UNAVAILABLE bila kurir belum ditugaskan / kiriman tanpa warung.',
+    description:
+      '409 CHAT_UNAVAILABLE bila kurir belum ditugaskan / kiriman tanpa warung. 404 bila bukan peserta ' +
+      'kanal (COURIER_MERCHANT: kurir yang sedang ditugaskan & pemilik warung).',
   })
   open(@CurrentUser() u: AuthUser, @Body() dto: OpenChatDto): Promise<ChatThreadResponse> {
     return this.chat.open(u.id, dto.type, dto.jobId, dto.channel);

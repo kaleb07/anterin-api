@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { newId } from '@/common/utils/id';
+import { DAY_MS, toWibDate } from '@/common/utils/wib';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { Prisma } from '@/infrastructure/prisma/generated/client';
 import type { ShopHours } from '@/infrastructure/prisma/generated/client';
-import type { DayHours } from './opening-hours';
+import type { DayHours, Holiday } from './opening-hours';
 
 type Tx = Prisma.TransactionClient;
 
@@ -71,6 +72,22 @@ export interface PickupRow {
   lat: number;
   lng: number;
 }
+
+/** Status pesanan yang dihitung untuk batas "maks. pesanan berjalan" (busy). */
+export const CAPACITY_STATUSES = ['PENDING_MERCHANT', 'ACCEPTED', 'COOKING'] as const;
+
+/** Data operasional warung untuk menghitung `openState` (istirahat berbatas, libur, ramai). */
+export interface ShopOperational {
+  breakUntil: Date | null;
+  /** Pesanan berjalan ≥ maxActiveOrders → checkout baru ditolak 409 SHOP_BUSY. */
+  busy: boolean;
+  /** Hari libur mulai kemarin (WIB), urut tanggal. */
+  holidays: Holiday[];
+}
+
+/** Kolom DATE (Prisma: Date 00:00 UTC) ↔ "YYYY-MM-DD". */
+export const dateOnly = (d: Date): string => d.toISOString().slice(0, 10);
+export const toDateColumn = (date: string): Date => new Date(`${date}T00:00:00.000Z`);
 
 /** Escape wildcard ILIKE agar input user diperlakukan sebagai teks biasa. */
 export function likePattern(q: string): string {
@@ -156,6 +173,45 @@ export class ShopsRepository {
       where: { shopId: { in: shopIds } },
       orderBy: { dayOfWeek: 'asc' },
     });
+  }
+
+  /**
+   * Istirahat berbatas, status ramai & hari libur (mulai kemarin WIB — sisa jadwal semalam) untuk
+   * banyak warung: satu kueri ringkas + satu kueri hari libur (tanpa N+1).
+   */
+  async operationalFor(
+    shopIds: string[],
+    now: Date = new Date(),
+  ): Promise<Map<string, ShopOperational>> {
+    const ids = [...new Set(shopIds)];
+    if (!ids.length) return new Map();
+    const statuses = Prisma.raw(CAPACITY_STATUSES.map((st) => `'${st}'`).join(', '));
+    const [rows, holidays] = await Promise.all([
+      this.prisma.$queryRaw<{ id: string; break_until: Date | null; busy: boolean }[]>`
+        SELECT s.id, s.break_until,
+               (s.max_active_orders IS NOT NULL AND (
+                 SELECT count(*) FROM orders o
+                 WHERE o.shop_id = s.id AND o.status IN (${statuses})
+               ) >= s.max_active_orders) AS busy
+        FROM shops s WHERE s.id IN (${Prisma.join(ids)})`,
+      this.prisma.shopHoliday.findMany({
+        where: {
+          shopId: { in: ids },
+          date: { gte: toDateColumn(toWibDate(new Date(now.getTime() - DAY_MS))) },
+        },
+        orderBy: { date: 'asc' },
+        select: { shopId: true, date: true, closesEarlyMinute: true },
+      }),
+    ]);
+    const map = new Map<string, ShopOperational>(
+      rows.map((r) => [r.id, { breakUntil: r.break_until, busy: !!r.busy, holidays: [] }]),
+    );
+    for (const h of holidays) {
+      map
+        .get(h.shopId)
+        ?.holidays.push({ date: dateOnly(h.date), closeMinute: h.closesEarlyMinute });
+    }
+    return map;
   }
 
   async categoriesFor(shopIds: string[]): Promise<Map<string, { slug: string; name: string }[]>> {

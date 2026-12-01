@@ -13,9 +13,11 @@ import {
   CustomerOrdersController,
   MerchantOrdersController,
 } from './orders.controller';
+import { MerchantReportsController } from './merchant-reports.controller';
 import { OrdersProcessor } from './orders.processor';
 import { OrdersQueryService } from './orders-query.service';
 import { OrdersService } from './orders.service';
+import { SalesReportService } from './sales-report.service';
 
 @Module({
   imports: [
@@ -28,8 +30,13 @@ import { OrdersService } from './orders.service';
     PartnersModule,
     NotificationsModule,
   ],
-  controllers: [CustomerOrdersController, MerchantOrdersController, CourierOrdersController],
-  providers: [OrdersService, OrdersQueryService, OrdersProcessor],
+  controllers: [
+    CustomerOrdersController,
+    MerchantOrdersController,
+    CourierOrdersController,
+    MerchantReportsController,
+  ],
+  providers: [OrdersService, OrdersQueryService, OrdersProcessor, SalesReportService],
   exports: [OrdersService, OrdersQueryService],
 })
 export class OrdersModule {}

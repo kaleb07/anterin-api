@@ -425,27 +425,36 @@ enum ShopOperationalStatus {
 }
 
 model Shop {
-  id            String                               @id @default(cuid())
-  ownerId       String                               @unique @map("owner_id")
-  name          String
-  description   String?
-  phone         String?
-  address       String
-  location      Unsupported("geography(Point,4326)")
+  id                 String                               @id @default(cuid())
+  ownerId            String                               @unique @map("owner_id")
+  name               String
+  description        String?
+  phone              String?
+  address            String
+  location           Unsupported("geography(Point,4326)")
   /// Tampil di aplikasi pelanggan hanya setelah disetujui admin.
-  isActive      Boolean                              @default(false) @map("is_active")
-  opStatus      ShopOperationalStatus                @default(OPEN) @map("op_status")
-  bannerAssetId String?                              @unique @map("banner_asset_id")
+  isActive           Boolean                              @default(false) @map("is_active")
+  opStatus           ShopOperationalStatus                @default(OPEN) @map("op_status")
+  bannerAssetId      String?                              @unique @map("banner_asset_id")
   /// Diisi modul rating (Fase 9). Rata-rata = ratingSum / ratingCount.
-  ratingSum     Int                                  @default(0) @map("rating_sum")
-  ratingCount   Int                                  @default(0) @map("rating_count")
-  createdAt     DateTime                             @default(now()) @map("created_at")
-  updatedAt     DateTime                             @updatedAt @map("updated_at")
+  ratingSum          Int                                  @default(0) @map("rating_sum")
+  ratingCount        Int                                  @default(0) @map("rating_count")
+  /// Pengaturan operasional (M10): terima pesanan otomatis dengan "Siap dalam" bawaan.
+  autoAccept         Boolean                              @default(false) @map("auto_accept")
+  /// 10 | 15 | 20 | 30 menit (CHECK di migrasi).
+  defaultPrepMinutes Int                                  @default(15) @map("default_prep_minutes")
+  /// Batas pesanan berjalan (PENDING_MERCHANT/ACCEPTED/COOKING), 1–50; null = tanpa batas.
+  maxActiveOrders    Int?                                 @map("max_active_orders")
+  /// "Tutup sementara": istirahat (opStatus BREAK) berakhir otomatis saat ini. null = istirahat manual.
+  breakUntil         DateTime?                            @map("break_until")
+  createdAt          DateTime                             @default(now()) @map("created_at")
+  updatedAt          DateTime                             @updatedAt @map("updated_at")
 
   owner          User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   banner         UploadedAsset?       @relation("ShopBanner", fields: [bannerAssetId], references: [id], onDelete: SetNull)
   categories     ShopCategoryOnShop[]
   hours          ShopHours[]
+  holidays       ShopHoliday[]
   menuCategories MenuCategory[]
   menuItems      MenuItem[]
   favoritedBy    FavoriteShop[]
@@ -482,6 +491,23 @@ model ShopHours {
 
   @@id([shopId, dayOfWeek])
   @@map("shop_hours")
+}
+
+/// Hari libur / tutup lebih awal (M10). date = tanggal WIB. closesEarlyMinute null = tutup seharian;
+/// selain itu warung tutup mulai menit itu (sejak 00:00 WIB) pada tanggal tersebut.
+model ShopHoliday {
+  id                String   @id @default(cuid())
+  shopId            String   @map("shop_id")
+  date              DateTime @db.Date
+  /// Maks. 60 karakter (CHECK di migrasi).
+  note              String?
+  closesEarlyMinute Int?     @map("closes_early_minute")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, date])
+  @@map("shop_holidays")
 }
 
 model MenuCategory {
@@ -1333,6 +1359,8 @@ model TicketPhoto {
 enum ChatChannel {
   CUSTOMER_COURIER
   CUSTOMER_MERCHANT
+  /// Kurir ↔ warung (pesanan makanan): customerId = pemilik warung, partnerId = kurir saat ini.
+  COURIER_MERCHANT
 }
 
 /// Satu percakapan per pekerjaan per pasangan (07, M11, K05). Ditutup saat pekerjaan berakhir.
@@ -1342,8 +1370,9 @@ model ChatThread {
   jobId              String          @map("job_id")
   jobCode            String          @map("job_code")
   channel            ChatChannel
+  /// Pelanggan; untuk COURIER_MERCHANT = pemilik warung.
   customerId         String          @map("customer_id")
-  /// Kurir, atau pemilik warung.
+  /// Kurir, atau pemilik warung. Untuk COURIER_MERCHANT = kurir yang sedang ditugaskan.
   partnerId          String          @map("partner_id")
   lastMessageAt      DateTime?       @map("last_message_at")
   lastMessagePreview String?         @map("last_message_preview")

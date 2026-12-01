@@ -66,7 +66,8 @@ export class CustomerOrdersController {
     summary: '"Bayar" (04b) → pesanan dibuat, saldo ditahan (04c)',
     description:
       'Harga/promo/ongkir dihitung ulang server. 409: ORDER_PRICE_CHANGED (total beda dari `expectedTotal`), ' +
-      'SHOP_CLOSED, MENU_ITEM_UNAVAILABLE, PROMO_NOT_APPLICABLE, INSUFFICIENT_BALANCE.',
+      'SHOP_CLOSED, SHOP_BUSY (pesanan berjalan warung mencapai batas), MENU_ITEM_UNAVAILABLE, ' +
+      'PROMO_NOT_APPLICABLE, INSUFFICIENT_BALANCE. Warung dengan terima otomatis langsung ACCEPTED.',
   })
   @ApiCreatedResponse({ type: OrderResponse })
   async checkout(@CurrentUser() u: AuthUser, @Body() dto: CheckoutDto): Promise<OrderResponse> {

@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { BEST_SELLER_WINDOW_DAYS, rankBestSellers, ratingAverage } from './best-sellers';
 import type { BestSellersQueryDto } from './dto/shop.dto';
 import type { BestSellersResponse } from './dto/shop.response';
-import { computeOpenState } from './opening-hours';
 import { type BestSellerFilter, ShopsRepository } from './shops.repository';
 import { ShopsService, promoTitleOf, roundKm, shopRating, specialOf } from './shops.service';
 
@@ -53,13 +52,14 @@ export class BestSellersService {
 
     const listIds = shopPicks.map((p) => p.id);
     const allIds = [...new Set([...listIds, ...menuPicks.map((p) => p.row.shop_id)])];
-    const [hours, categories, livePromos] = await Promise.all([
+    const [hours, categories, livePromos, ops] = await Promise.all([
       this.repo.hoursFor(allIds),
       this.repo.categoriesFor(listIds),
       this.shops.livePromos(allIds, now),
+      this.repo.operationalFor(allIds, now),
     ]);
     const specials = this.shops.specialPrices(livePromos, now);
-    const ctx = { categories, hours, favorites: new Set<string>(), livePromos, now };
+    const ctx = { categories, hours, favorites: new Set<string>(), livePromos, ops, now };
 
     return {
       windowDays: BEST_SELLER_WINDOW_DAYS,
@@ -82,9 +82,10 @@ export class BestSellersService {
             name: r.shop_name,
             distanceKm: roundKm(r.distance_m),
             rating: shopRating(Number(r.shop_rating_sum), Number(r.shop_rating_count)),
-            isOpen: computeOpenState(
+            isOpen: this.shops.stateOf(
               { isActive: r.shop_is_active, opStatus: r.shop_op_status },
               hours.filter((h) => h.shopId === r.shop_id),
+              ops.get(r.shop_id),
               now,
             ).isOpen,
             promoTitle: promoTitleOf(r.shop_id, livePromos),

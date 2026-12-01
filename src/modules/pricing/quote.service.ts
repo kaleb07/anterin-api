@@ -131,7 +131,10 @@ export class QuoteService {
       },
       orderable: {
         ok:
-          orderability.state.isOpen && orderability.unavailableItemIds.length === 0 && areaCheck.ok,
+          orderability.state.isOpen &&
+          !orderability.state.busy &&
+          orderability.unavailableItemIds.length === 0 &&
+          areaCheck.ok,
         shopState: orderability.state,
         unavailableItemIds: orderability.unavailableItemIds,
       },

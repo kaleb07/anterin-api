@@ -222,3 +222,69 @@ export class ShopDetailQueryDto {
   @Max(141.5)
   lng?: number;
 }
+
+// ───────────── Pengaturan operasional (M10) ─────────────
+
+export const PREP_MINUTES = [10, 15, 20, 30] as const;
+export const PAUSE_MINUTES = [30, 60, 120] as const;
+
+export class UpdateShopSettingsDto {
+  @ApiPropertyOptional({ description: 'Terima pesanan baru otomatis' })
+  @IsOptional()
+  @IsBoolean()
+  autoAccept?: boolean;
+
+  @ApiPropertyOptional({ enum: PREP_MINUTES, description: '"Siap dalam" untuk terima otomatis' })
+  @IsOptional()
+  @IsIn(PREP_MINUTES)
+  defaultPrepMinutes?: number;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: Number,
+    minimum: 1,
+    maximum: 50,
+    description: 'Maks. pesanan berjalan (baru/diterima/dimasak). Kirim null = tanpa batas.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  maxActiveOrders?: number | null;
+}
+
+/** "Tutup sementara": isi tepat satu dari `minutes` atau `untilEndOfDay`. */
+export class PauseShopDto {
+  @ApiPropertyOptional({ enum: PAUSE_MINUTES })
+  @IsOptional()
+  @IsIn(PAUSE_MINUTES)
+  minutes?: number;
+
+  @ApiPropertyOptional({
+    enum: [true],
+    description:
+      'Tutup sampai jadwal hari ini berakhir (atau tengah malam WIB bila sedang di luar jam)',
+  })
+  @IsOptional()
+  @IsIn([true])
+  untilEndOfDay?: true;
+}
+
+export class CreateShopHolidayDto {
+  @ApiProperty({ example: '2026-12-25', description: 'Tanggal WIB, hari ini s.d. +366 hari' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Format tanggal YYYY-MM-DD.' })
+  date!: string;
+
+  @ApiPropertyOptional({ example: 'Natal', maxLength: 60 })
+  @IsOptional()
+  @IsTrimmedString(1, 60)
+  note?: string;
+
+  @ApiPropertyOptional({
+    example: '15:00',
+    description: 'WIB. Kosongkan = tutup seharian; diisi = tutup lebih awal mulai jam ini.',
+  })
+  @IsOptional()
+  @Matches(HHMM, { message: 'Format jam HH:mm.' })
+  closesEarlyAt?: string;
+}

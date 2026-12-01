@@ -10,6 +10,8 @@ export const QueueName = {
   TOPUPS: 'topups',
   /** Batal otomatis pesanan 5 menit (warung tidak merespons). */
   ORDERS: 'orders',
+  /** Buka otomatis setelah "tutup sementara" warung. */
+  SHOPS: 'shops',
   /** Kiriman tanpa kurir 15 menit → NO_COURIER. */
   PARCELS: 'parcels',
   /** Pencarian kurir berantai + timeout tawaran 20 dtk. */

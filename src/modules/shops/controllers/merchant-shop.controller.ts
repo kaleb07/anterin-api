@@ -31,9 +31,23 @@ import {
   UpdateMenuCategoryDto,
   UpdateMenuItemDto,
 } from '../dto/menu.dto';
-import { ShopHoursListDto, UpdateShopProfileDto, UpdateShopStatusDto } from '../dto/shop.dto';
-import { MenuCategoryResponse, MenuItemResponse, MerchantShopResponse } from '../dto/shop.response';
+import {
+  CreateShopHolidayDto,
+  PauseShopDto,
+  ShopHoursListDto,
+  UpdateShopProfileDto,
+  UpdateShopSettingsDto,
+  UpdateShopStatusDto,
+} from '../dto/shop.dto';
+import {
+  MenuCategoryResponse,
+  MenuItemResponse,
+  MerchantShopResponse,
+  ShopHolidayResponse,
+  ShopSettingsResponse,
+} from '../dto/shop.response';
 import { MenusService } from '../menus.service';
+import { ShopOperationsService } from '../shop-operations.service';
 import { ShopsService } from '../shops.service';
 
 @ApiTags('merchant / warung & menu')
@@ -44,6 +58,7 @@ export class MerchantShopController {
   constructor(
     private readonly shops: ShopsService,
     private readonly menus: MenusService,
+    private readonly ops: ShopOperationsService,
   ) {}
 
   @Get('shop')
@@ -77,7 +92,9 @@ export class MerchantShopController {
   @UseGuards(PartnerActiveGuard)
   @ApiOperation({
     summary: 'Tombol Buka / Tutup / Istirahat',
-    description: '403 PARTNER_NOT_APPROVED sebelum pendaftaran disetujui admin.',
+    description:
+      'Selalu menghapus settings.breakUntil (BREAK lewat tombol ini = istirahat manual tanpa buka ' +
+      'otomatis). 403 PARTNER_NOT_APPROVED sebelum pendaftaran disetujui admin.',
   })
   @ApiOkResponse({ type: MerchantShopResponse })
   setStatus(
@@ -85,6 +102,70 @@ export class MerchantShopController {
     @Body() dto: UpdateShopStatusDto,
   ): Promise<MerchantShopResponse> {
     return this.shops.setStatus(u.id, dto.opStatus);
+  }
+
+  @Post('shop/pause')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(PartnerActiveGuard)
+  @ApiOperation({
+    summary: '"Tutup sementara" 30/60/120 menit atau sampai akhir hari — buka lagi otomatis',
+    description:
+      'Isi tepat satu: `minutes` (30|60|120) atau `untilEndOfDay: true` (akhir shift yang sedang ' +
+      'berjalan, atau tengah malam WIB bila di luar jam). opStatus → BREAK + settings.breakUntil. ' +
+      '400 VALIDATION_ERROR bila keduanya/tidak ada; 403 PARTNER_NOT_APPROVED sebelum disetujui admin.',
+  })
+  @ApiOkResponse({ type: MerchantShopResponse })
+  pause(@CurrentUser() u: AuthUser, @Body() dto: PauseShopDto): Promise<MerchantShopResponse> {
+    return this.ops.pause(u.id, dto);
+  }
+
+  @Get('shop/settings')
+  @ApiOperation({ summary: 'Pengaturan operasional: terima otomatis, siap dalam, maks. pesanan' })
+  @ApiOkResponse({ type: ShopSettingsResponse })
+  settings(@CurrentUser() u: AuthUser): Promise<ShopSettingsResponse> {
+    return this.ops.getSettings(u.id);
+  }
+
+  @Patch('shop/settings')
+  @ApiOperation({
+    summary: 'Ubah pengaturan operasional (sebagian)',
+    description: 'maxActiveOrders: 1–50, atau null = tanpa batas. defaultPrepMinutes: 10|15|20|30.',
+  })
+  @ApiOkResponse({ type: ShopSettingsResponse })
+  updateSettings(
+    @CurrentUser() u: AuthUser,
+    @Body() dto: UpdateShopSettingsDto,
+  ): Promise<ShopSettingsResponse> {
+    return this.ops.updateSettings(u.id, dto);
+  }
+
+  @Get('shop/holidays')
+  @ApiOperation({ summary: 'Hari libur mendatang (mulai hari ini WIB), urut tanggal' })
+  @ApiOkResponse({ type: [ShopHolidayResponse] })
+  holidays(@CurrentUser() u: AuthUser): Promise<ShopHolidayResponse[]> {
+    return this.ops.listHolidays(u.id);
+  }
+
+  @Post('shop/holidays')
+  @ApiOperation({
+    summary: 'Tambah hari libur / tutup lebih awal',
+    description:
+      '409 CONFLICT bila tanggal sudah ada; 400 bila tanggal di luar hari ini s.d. +366 hari.',
+  })
+  @ApiCreatedResponse({ type: ShopHolidayResponse })
+  addHoliday(
+    @CurrentUser() u: AuthUser,
+    @Body() dto: CreateShopHolidayDto,
+  ): Promise<ShopHolidayResponse> {
+    return this.ops.createHoliday(u.id, dto);
+  }
+
+  @Delete('shop/holidays/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Hapus hari libur' })
+  @ApiNoContentResponse()
+  deleteHoliday(@CurrentUser() u: AuthUser, @Param('id', ParseCuidPipe) id: string): Promise<void> {
+    return this.ops.deleteHoliday(u.id, id);
   }
 
   @Put('shop/banner')

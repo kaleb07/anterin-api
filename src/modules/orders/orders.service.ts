@@ -32,6 +32,9 @@ import {
 
 type Tx = Prisma.TransactionClient;
 
+/** Catatan jejak (order_events) untuk pesanan yang diterima otomatis oleh pengaturan warung. */
+export const AUTO_ACCEPT_NOTE = 'AUTO_ACCEPT';
+
 export interface OrderJob {
   orderId: string;
 }
@@ -103,7 +106,7 @@ export class OrdersService {
       at,
     );
     if (!quote.orderable.ok) {
-      await this.shops.assertOrderable(dto.shopId, ids, at); // SHOP_CLOSED / MENU_ITEM_UNAVAILABLE
+      await this.shops.assertOrderable(dto.shopId, ids, at); // SHOP_CLOSED / SHOP_BUSY / MENU_ITEM_UNAVAILABLE
       if (!quote.area.ok) {
         throw areaError(
           {
@@ -170,6 +173,8 @@ export class OrdersService {
     const order = await this.prisma.$transaction(async (tx) => {
       // Checkout paralel pelanggan yang sama diproses berurutan (batas promo per pelanggan & saldo).
       await this.users.lockForUpdate(userId, tx);
+      // Batas "maks. pesanan berjalan" warung (409 SHOP_BUSY) — dihitung di transaksi yang sama.
+      await this.shops.assertCapacity(quote.shopId, tx);
       const created = await tx.order.create({
         data: {
           code: await this.nextCode(tx),
@@ -273,13 +278,35 @@ export class OrdersService {
       },
     );
     this.emit(order, null);
-    return order;
+    return (await this.tryAutoAccept(order)) ?? order;
+  }
+
+  /**
+   * Pengaturan warung "terima otomatis": jalur yang sama dengan tombol "Terima pesanan" (state
+   * machine, jejak, notifikasi, hapus job batal otomatis) dengan "Siap dalam" bawaan warung.
+   * Dijalankan setelah checkout commit; kegagalan apa pun hanya dicatat — pesanan tetap
+   * PENDING_MERCHANT dan warung bisa menerima manual.
+   */
+  async tryAutoAccept(order: Pick<Order, 'id' | 'shopId'>): Promise<Order | null> {
+    try {
+      const cfg = await this.shops.autoAcceptConfig(order.shopId, order.id);
+      if (!cfg) return null;
+      return await this.accept(
+        { role: 'MERCHANT', userId: cfg.ownerId, scope: { shopId: order.shopId } },
+        order.id,
+        cfg.prepMinutes,
+        AUTO_ACCEPT_NOTE,
+      );
+    } catch (err) {
+      this.logger.warn(`Terima otomatis gagal untuk pesanan ${order.id}: ${String(err)}`);
+      return null;
+    }
   }
 
   // ───────────── Transisi ─────────────
 
-  accept(actor: ActorRef, id: string, prepMinutes: number): Promise<Order> {
-    return this.transition(actor, id, 'ACCEPT', { prepMinutes });
+  accept(actor: ActorRef, id: string, prepMinutes: number, note?: string): Promise<Order> {
+    return this.transition(actor, id, 'ACCEPT', { prepMinutes }, note);
   }
 
   reject(actor: ActorRef, id: string, reason: string): Promise<Order> {

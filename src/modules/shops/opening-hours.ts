@@ -4,7 +4,7 @@
  * closeMinute < openMinute = buka melewati tengah malam (mis. 16:00–02:00).
  */
 
-import { DAY_MS, wibParts as wib } from '@/common/utils/wib';
+import { DAY_MS, wibDateStart, wibParts as wib } from '@/common/utils/wib';
 
 export interface DayHours {
   dayOfWeek: number;
@@ -12,13 +12,27 @@ export interface DayHours {
   closeMinute: number;
 }
 
+/**
+ * Hari libur warung (M10). `closeMinute` null = tutup seharian (tanggal WIB itu, termasuk sisa
+ * jadwal semalam dari hari sebelumnya, dan shift yang dimulai hari itu batal seluruhnya).
+ * Selain itu = tutup lebih awal: semua jadwal pada/sesudah menit itu di tanggal tersebut dipotong
+ * (termasuk bagian lewat tengah malam dari shift hari itu).
+ */
+export interface Holiday {
+  /** "YYYY-MM-DD" (WIB). */
+  date: string;
+  closeMinute: number | null;
+}
+
 export type ClosedReason =
   /** Belum disetujui admin / dinonaktifkan. */
   | 'INACTIVE'
   /** Merchant menekan "Tutup". */
   | 'MANUAL_CLOSED'
-  /** Merchant menekan "Istirahat". */
+  /** Merchant menekan "Istirahat" / "Tutup sementara". */
   | 'BREAK'
+  /** Hari libur / sudah tutup lebih awal hari ini. */
+  | 'HOLIDAY'
   /** Di luar jam operasional. */
   | 'OUTSIDE_HOURS'
   /** Tidak ada jadwal sama sekali. */
@@ -29,55 +43,112 @@ export interface OpenState {
   reason: ClosedReason | null;
   /** Bila terbuka: kapan tutup. */
   closesAt: Date | null;
-  /** Bila tutup karena jadwal: kapan buka lagi (layar 03b "buka 08.00"). */
+  /** Bila tutup karena jadwal/libur/istirahat berbatas waktu: kapan buka lagi (layar 03b "buka 08.00"). */
   nextOpenAt: Date | null;
 }
 
+export interface ShopOpenInput {
+  isActive: boolean;
+  opStatus: 'OPEN' | 'CLOSED' | 'BREAK';
+  /** Akhir "tutup sementara"; null/undefined = istirahat manual (tanpa buka otomatis). */
+  breakUntil?: Date | null;
+}
+
+interface Span {
+  start: number;
+  end: number;
+}
+
+const MINUTE_MS = 60_000;
+/** Batas pencarian jadwal buka berikutnya (hari libur bisa berderet). */
+const MAX_LOOKAHEAD_DAYS = 400;
+
 const shiftDay = (isoDay: number, delta: number) => ((((isoDay - 1 + delta) % 7) + 7) % 7) + 1;
 
-/** Apakah `at` berada dalam jadwal; bila ya, kapan tutup. */
+/** Shift jadwal yang dimulai pada hari (00:00 WIB = `midnightMs`). */
+function shiftOf(byDay: Map<number, DayHours>, midnightMs: number, isoDay: number): Span | null {
+  const h = byDay.get(isoDay);
+  if (!h) return null;
+  const overnight = h.closeMinute < h.openMinute;
+  return {
+    start: midnightMs + h.openMinute * MINUTE_MS,
+    end: midnightMs + (overnight ? DAY_MS : 0) + h.closeMinute * MINUTE_MS,
+  };
+}
+
+/** Rentang waktu yang ditutup karena hari libur. */
+function holidayClosures(byDay: Map<number, DayHours>, holidays: Holiday[]): Span[] {
+  return holidays.map((h) => {
+    const midnight = wibDateStart(h.date).getTime();
+    const own = shiftOf(byDay, midnight, wib(new Date(midnight)).isoDay);
+    return {
+      start: midnight + (h.closeMinute ?? 0) * MINUTE_MS,
+      end: Math.max(midnight + DAY_MS, own?.end ?? 0),
+    };
+  });
+}
+
+function subtract(span: Span, closures: Span[]): Span[] {
+  let parts = [span];
+  for (const c of closures) {
+    parts = parts.flatMap((p) => {
+      if (c.end <= p.start || c.start >= p.end) return [p];
+      const out: Span[] = [];
+      if (c.start > p.start) out.push({ start: p.start, end: c.start });
+      if (c.end < p.end) out.push({ start: c.end, end: p.end });
+      return out;
+    });
+  }
+  return parts;
+}
+
+/** Shift hari ke-`d` relatif terhadap hari `at` (WIB), sudah dipotong hari libur. */
+function spansOfDay(hours: DayHours[], at: Date, d: number, holidays: Holiday[]): Span[] {
+  const { isoDay, midnightMs } = wib(at);
+  const byDay = new Map(hours.map((h) => [h.dayOfWeek, h]));
+  const shift = shiftOf(byDay, midnightMs + d * DAY_MS, shiftDay(isoDay, d));
+  if (!shift) return [];
+  return holidays.length ? subtract(shift, holidayClosures(byDay, holidays)) : [shift];
+}
+
+/** Apakah `at` berada dalam jadwal (dengan hari libur); bila ya, kapan tutup. */
 export function scheduleStatus(
   hours: DayHours[],
   at: Date,
+  holidays: Holiday[] = [],
 ): { open: boolean; closesAt: Date | null } {
-  const { isoDay, minute, midnightMs } = wib(at);
-  const byDay = new Map(hours.map((h) => [h.dayOfWeek, h]));
-
-  const today = byDay.get(isoDay);
-  if (today) {
-    const overnight = today.closeMinute < today.openMinute;
-    if (!overnight && minute >= today.openMinute && minute < today.closeMinute) {
-      return { open: true, closesAt: new Date(midnightMs + today.closeMinute * 60_000) };
-    }
-    if (overnight && minute >= today.openMinute) {
-      return { open: true, closesAt: new Date(midnightMs + DAY_MS + today.closeMinute * 60_000) };
-    }
-  }
-  // Sisa jadwal semalam dari hari sebelumnya (mis. Senin 16:00–02:00 → Selasa 01:00 masih buka).
-  const yesterday = byDay.get(shiftDay(isoDay, -1));
-  if (yesterday && yesterday.closeMinute < yesterday.openMinute && minute < yesterday.closeMinute) {
-    return { open: true, closesAt: new Date(midnightMs + yesterday.closeMinute * 60_000) };
-  }
-  return { open: false, closesAt: null };
+  const t = at.getTime();
+  // Shift hari ini dulu, lalu sisa jadwal semalam dari hari sebelumnya (mis. Senin 16:00–02:00 →
+  // Selasa 01:00 masih buka).
+  const spans = [...spansOfDay(hours, at, 0, holidays), ...spansOfDay(hours, at, -1, holidays)];
+  const hit = spans.find((s) => s.start <= t && t < s.end);
+  return hit ? { open: true, closesAt: new Date(hit.end) } : { open: false, closesAt: null };
 }
 
-/** Waktu buka berikutnya (> at), maksimal 7 hari ke depan. */
-export function nextOpening(hours: DayHours[], at: Date): Date | null {
-  const { isoDay, midnightMs } = wib(at);
-  const byDay = new Map(hours.map((h) => [h.dayOfWeek, h]));
-  for (let d = 0; d <= 7; d++) {
-    const h = byDay.get(shiftDay(isoDay, d));
-    if (!h) continue;
-    const openAt = midnightMs + d * DAY_MS + h.openMinute * 60_000;
-    if (openAt > at.getTime()) return new Date(openAt);
+/** Waktu buka berikutnya (> at), melewati hari libur. Tanpa hari libur: maksimal 7 hari ke depan. */
+export function nextOpening(hours: DayHours[], at: Date, holidays: Holiday[] = []): Date | null {
+  if (!hours.length) return null;
+  const t = at.getTime();
+  const lookahead = Math.min(MAX_LOOKAHEAD_DAYS, 7 * (holidays.length + 1));
+  for (let d = 0; d <= lookahead; d++) {
+    const next = spansOfDay(hours, at, d, holidays).find((s) => s.start > t);
+    if (next) return new Date(next.start);
   }
   return null;
 }
 
+/** Istirahat masih berlaku? "Tutup sementara" yang sudah lewat `breakUntil` dianggap selesai. */
+export function isOnBreak(shop: ShopOpenInput, at: Date): boolean {
+  return (
+    shop.opStatus === 'BREAK' && (!shop.breakUntil || shop.breakUntil.getTime() > at.getTime())
+  );
+}
+
 export function computeOpenState(
-  shop: { isActive: boolean; opStatus: 'OPEN' | 'CLOSED' | 'BREAK' },
+  shop: ShopOpenInput,
   hours: DayHours[],
   at: Date = new Date(),
+  holidays: Holiday[] = [],
 ): OpenState {
   const closed = (reason: ClosedReason, nextOpenAt: Date | null = null): OpenState => ({
     isOpen: false,
@@ -87,12 +158,24 @@ export function computeOpenState(
   });
   if (!shop.isActive) return closed('INACTIVE');
   if (shop.opStatus === 'CLOSED') return closed('MANUAL_CLOSED');
-  if (shop.opStatus === 'BREAK') return closed('BREAK');
+  if (isOnBreak(shop, at)) {
+    const until = shop.breakUntil;
+    if (!until) return closed('BREAK');
+    // Buka lagi tepat saat istirahat berakhir bila jadwal buka saat itu; selain itu jadwal berikutnya.
+    return closed(
+      'BREAK',
+      scheduleStatus(hours, until, holidays).open ? until : nextOpening(hours, until, holidays),
+    );
+  }
   if (hours.length === 0) return closed('NO_SCHEDULE');
 
-  const s = scheduleStatus(hours, at);
+  const s = scheduleStatus(hours, at, holidays);
   if (s.open) return { isOpen: true, reason: null, closesAt: s.closesAt, nextOpenAt: null };
-  return closed('OUTSIDE_HOURS', nextOpening(hours, at));
+  const today = holidays.find((h) => h.date === wib(at).date);
+  // Libur seharian, atau jadwal biasa sebenarnya buka (dipotong libur / tutup lebih awal).
+  const holiday =
+    (today !== undefined && today.closeMinute === null) || scheduleStatus(hours, at).open;
+  return closed(holiday ? 'HOLIDAY' : 'OUTSIDE_HOURS', nextOpening(hours, at, holidays));
 }
 
 /** "08:00" ↔ 480 */

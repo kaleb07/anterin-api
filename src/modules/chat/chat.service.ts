@@ -21,7 +21,7 @@ import { UsersService } from '@/modules/users/users.service';
 export const CHAT_RATE_PER_MIN = 30;
 export const CHAT_MAX_LENGTH = 1000;
 
-interface Participants {
+export interface Participants {
   code: string;
   customerId: string;
   courierId: string | null;
@@ -55,8 +55,27 @@ export interface ChatThreadResponse {
 }
 
 /**
- * Chat per pesanan (07, M11, K05): pelanggan↔kurir & pelanggan↔warung. Disimpan di DB, didorong
- * lewat socket event `chat:message`, dan ditutup otomatis saat pesanan/kiriman berakhir.
+ * Dua peserta kanal: [kolom customerId, kolom partnerId]. Untuk COURIER_MERCHANT kolom customerId
+ * berisi pemilik warung dan partnerId kurir yang sedang ditugaskan (null = belum ada).
+ */
+export function channelPair(
+  channel: ChatChannel,
+  p: Pick<Participants, 'customerId' | 'courierId' | 'merchantId'>,
+): [string | null, string | null] {
+  switch (channel) {
+    case 'CUSTOMER_COURIER':
+      return [p.customerId, p.courierId];
+    case 'CUSTOMER_MERCHANT':
+      return [p.customerId, p.merchantId];
+    case 'COURIER_MERCHANT':
+      return [p.merchantId, p.courierId];
+  }
+}
+
+/**
+ * Chat per pesanan (07, M11, K05): pelanggan↔kurir, pelanggan↔warung, dan kurir↔warung (pesanan
+ * makanan). Disimpan di DB, didorong lewat socket event `chat:message`, dan ditutup otomatis saat
+ * pesanan/kiriman berakhir. Kurir yang diganti kehilangan akses ke chat kurir↔warung.
  */
 @Injectable()
 export class ChatService {
@@ -79,16 +98,16 @@ export class ChatService {
   ): Promise<ChatThreadResponse> {
     const p = await this.participants(type, jobId);
     if (!p) throw new NotFoundException();
-    if (type === 'PARCEL' && channel === 'CUSTOMER_MERCHANT') {
+    if (type === 'PARCEL' && channel !== 'CUSTOMER_COURIER') {
       throw new AppException(
         ErrorCode.CHAT_UNAVAILABLE,
         'Kiriman barang tidak punya warung.',
         HttpStatus.CONFLICT,
       );
     }
-    const partnerId = channel === 'CUSTOMER_COURIER' ? p.courierId : p.merchantId;
-    if (userId !== p.customerId && userId !== partnerId) throw new NotFoundException();
-    if (!partnerId) {
+    const [firstId, partnerId] = channelPair(channel, p);
+    if (userId !== firstId && userId !== partnerId) throw new NotFoundException();
+    if (!firstId || !partnerId) {
       throw new AppException(
         ErrorCode.CHAT_UNAVAILABLE,
         'Kurir belum ditugaskan.',
@@ -102,11 +121,12 @@ export class ChatService {
         jobId,
         jobCode: p.code,
         channel,
-        customerId: p.customerId,
+        customerId: firstId,
         partnerId,
         closedAt: p.ended ? new Date() : null,
       },
-      update: {},
+      // Kurir↔warung selalu mengikuti kurir yang sedang ditugaskan.
+      update: channel === 'COURIER_MERCHANT' ? { partnerId } : {},
     });
     return (await this.toThreads(userId, [thread]))[0];
   }
@@ -203,7 +223,29 @@ export class ChatService {
   /** Pesanan/kiriman berakhir → chat ditutup (07: "chat ditutup"). */
   @OnEvent(JOB_STATUS_EVENT)
   async onJobStatus(e: JobStatusEvent): Promise<void> {
+    if (e.type === 'FOOD' && e.courierAssigned && e.courierId) {
+      await this.rebindCourier(e.id, e.courierId);
+    }
     if (isEnded(e.type, e.status)) await this.close(e.type, e.id);
+  }
+
+  /**
+   * Kurir (baru) ditugaskan: chat kurir↔warung dipindah ke kurir itu. Kurir lama tidak lagi
+   * peserta (daftar & akses 404) dan menerima `chat:closed` agar layar chatnya ditutup.
+   */
+  async rebindCourier(orderId: string, courierId: string): Promise<void> {
+    const stale = await this.prisma.chatThread.findMany({
+      where: {
+        jobType: 'FOOD',
+        jobId: orderId,
+        channel: 'COURIER_MERCHANT',
+        partnerId: { not: courierId },
+      },
+    });
+    for (const { id, partnerId: oldCourierId } of stale) {
+      await this.prisma.chatThread.update({ where: { id }, data: { partnerId: courierId } });
+      this.realtime.toUser(oldCourierId, 'chat:closed', { threadId: id });
+    }
   }
 
   private async close(type: JobType, jobId: string): Promise<void> {
@@ -226,6 +268,11 @@ export class ChatService {
       where: { id: threadId, OR: [{ customerId: userId }, { partnerId: userId }] },
     });
     if (!t) throw new NotFoundException();
+    // Kurir↔warung: kurir harus masih yang ditugaskan (jaga-jaga bila pemindahan belum terjadi).
+    if (t.channel === 'COURIER_MERCHANT' && t.partnerId === userId) {
+      const p = await this.participants(t.jobType, t.jobId);
+      if (p?.courierId !== userId) throw new NotFoundException();
+    }
     return t;
   }
 
@@ -268,7 +315,17 @@ export class ChatService {
       threads.map(async (t) => {
         const iAmCustomer = t.customerId === userId;
         let counterpart: ChatThreadResponse['counterpart'];
-        if (!iAmCustomer) {
+        if (t.channel === 'COURIER_MERCHANT') {
+          if (iAmCustomer) {
+            // Saya pemilik warung → lawan bicara kurir.
+            const c = await this.users.findById(t.partnerId);
+            counterpart = { id: t.partnerId, name: shortName(c?.name ?? ''), role: 'COURIER' };
+          } else {
+            // Saya kurir → lawan bicara warung (nama warung).
+            const p = await this.participants(t.jobType, t.jobId);
+            counterpart = { id: t.customerId, name: p?.shopName ?? '', role: 'MERCHANT' };
+          }
+        } else if (!iAmCustomer) {
           const c = await this.users.findById(t.customerId);
           counterpart = { id: t.customerId, name: shortName(c?.name ?? ''), role: 'CUSTOMER' };
         } else if (t.channel === 'CUSTOMER_COURIER') {

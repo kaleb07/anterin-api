@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
 import { paginate } from '@/common/dto/pagination.dto';
+import { toWibDate } from '@/common/utils/wib';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type {
   MenuItem,
@@ -26,13 +27,30 @@ import type {
   MerchantShopResponse,
   OpenStateResponse,
   ShopDetailResponse,
+  ShopHolidayResponse,
+  ShopSettingsResponse,
   ShopListItemResponse,
   ShopListResponse,
 } from './dto/shop.response';
-import { type DayHours, computeOpenState, formatHHmm, parseHHmm } from './opening-hours';
-import { type NearbyRow, ShopsRepository } from './shops.repository';
+import {
+  type DayHours,
+  type ShopOpenInput,
+  computeOpenState,
+  formatHHmm,
+  parseHHmm,
+} from './opening-hours';
+import {
+  CAPACITY_STATUSES,
+  type NearbyRow,
+  type ShopOperational,
+  ShopsRepository,
+  dateOnly,
+  toDateColumn,
+} from './shops.repository';
 
 const MAX_SCAN = 300;
+/** Hari libur yang ikut di respons merchant (M10). */
+const MERCHANT_HOLIDAYS = 10;
 
 type ShopWithMedia = Shop & { banner: UploadedAsset | null };
 type ItemWithPhoto = MenuItem & { photo: UploadedAsset | null };
@@ -79,7 +97,24 @@ export interface ShopCardContext {
   hours: ShopHours[];
   favorites: Set<string>;
   livePromos: PromoRule[];
+  /** Istirahat berbatas, hari libur & status ramai per warung (`ShopsRepository.operationalFor`). */
+  ops: Map<string, ShopOperational>;
   now: Date;
+}
+
+/** Bentuk respons hari libur. */
+export function holidayResponse(h: {
+  id: string;
+  date: Date;
+  note: string | null;
+  closesEarlyMinute: number | null;
+}): ShopHolidayResponse {
+  return {
+    id: h.id,
+    date: dateOnly(h.date),
+    note: h.note,
+    closesEarlyAt: h.closesEarlyMinute === null ? null : formatHHmm(h.closesEarlyMinute),
+  };
 }
 
 @Injectable()
@@ -202,7 +237,11 @@ export class ShopsService {
       where: { isActive: true },
       include: { hours: true },
     });
-    return shops.filter((s) => computeOpenState(s, s.hours, at).isOpen).length;
+    const ops = await this.repo.operationalFor(
+      shops.map((s) => s.id),
+      at,
+    );
+    return shops.filter((s) => this.stateOf(s, s.hours, ops.get(s.id), at).isOpen).length;
   }
 
   /** Ulasan baru (Fase 9): rata-rata = ratingSum / ratingCount. */
@@ -255,9 +294,42 @@ export class ShopsService {
 
   async getMerchantShop(ownerId: string): Promise<MerchantShopResponse> {
     const shopId = await this.getOwnedShopId(ownerId);
+    // "Tutup sementara" yang sudah lewat langsung dibuka lagi (jaring pengaman job `break-end`).
+    await this.reopenExpiredBreaks(new Date(), shopId);
     const detail = await this.buildDetail(shopId, { includeUnavailable: true });
-    const shop = await this.prisma.shop.findUniqueOrThrow({ where: { id: shopId } });
-    return { ...detail, isActive: shop.isActive, opStatus: shop.opStatus };
+    const [shop, holidays] = await Promise.all([
+      this.prisma.shop.findUniqueOrThrow({ where: { id: shopId } }),
+      this.upcomingHolidays(shopId, MERCHANT_HOLIDAYS),
+    ]);
+    return {
+      ...detail,
+      isActive: shop.isActive,
+      opStatus: shop.opStatus,
+      settings: settingsOf(shop),
+      holidays,
+    };
+  }
+
+  /** Hari libur mulai hari ini (WIB), urut tanggal. */
+  async upcomingHolidays(shopId: string, take?: number): Promise<ShopHolidayResponse[]> {
+    const rows = await this.prisma.shopHoliday.findMany({
+      where: { shopId, date: { gte: toDateColumn(toWibDate(new Date())) } },
+      orderBy: { date: 'asc' },
+      take,
+    });
+    return rows.map(holidayResponse);
+  }
+
+  /**
+   * Akhiri "tutup sementara" yang sudah lewat `breakUntil` → opStatus OPEN (satu UPDATE bersyarat,
+   * idempoten). Dipanggil job `break-end`, sapuan tiap menit, dan saat merchant membuka M10.
+   */
+  async reopenExpiredBreaks(now: Date = new Date(), shopId?: string): Promise<number> {
+    const r = await this.prisma.shop.updateMany({
+      where: { opStatus: 'BREAK', breakUntil: { lte: now }, ...(shopId && { id: shopId }) },
+      data: { opStatus: 'OPEN', breakUntil: null },
+    });
+    return r.count;
   }
 
   async updateProfile(ownerId: string, dto: UpdateShopProfileDto): Promise<MerchantShopResponse> {
@@ -282,7 +354,8 @@ export class ShopsService {
 
   async setStatus(ownerId: string, opStatus: ShopOperationalStatus): Promise<MerchantShopResponse> {
     const shopId = await this.getOwnedShopId(ownerId);
-    await this.prisma.shop.update({ where: { id: shopId }, data: { opStatus } });
+    // Tombol manual selalu menghapus akhir "tutup sementara" (BREAK manual = tanpa buka otomatis).
+    await this.prisma.shop.update({ where: { id: shopId }, data: { opStatus, breakUntil: null } });
     return this.getMerchantShop(ownerId);
   }
 
@@ -323,13 +396,14 @@ export class ShopsService {
     });
     const ids = rows.map((r) => r.id);
     const now = new Date();
-    const [hours, categories, favorites, livePromos] = await Promise.all([
+    const [hours, categories, favorites, livePromos, ops] = await Promise.all([
       this.repo.hoursFor(ids),
       this.repo.categoriesFor(ids),
       userId ? this.repo.favoriteIds(userId, ids) : Promise.resolve(new Set<string>()),
       this.livePromos(ids, now),
+      this.repo.operationalFor(ids, now),
     ]);
-    const ctx: ShopCardContext = { categories, hours, favorites, livePromos, now };
+    const ctx: ShopCardContext = { categories, hours, favorites, livePromos, ops, now };
     const items = rows.map((r) => this.shopCard(r, ctx));
     // Warung buka lebih dulu, lalu yang terdekat.
     items.sort(
@@ -380,6 +454,7 @@ export class ShopsService {
         nextOpenAt: state.nextOpenAt,
       });
     }
+    if (state.busy) throw shopBusy();
     if (unavailable.length) {
       throw new AppException(
         ErrorCode.MENU_ITEM_UNAVAILABLE,
@@ -403,12 +478,15 @@ export class ShopsService {
       include: { hours: true },
     });
     if (!shop) throw new NotFoundException();
-    const items = await this.prisma.menuItem.findMany({
-      where: { id: { in: itemIds }, shopId, deletedAt: null },
-      select: { id: true, isAvailable: true },
-    });
+    const [items, ops] = await Promise.all([
+      this.prisma.menuItem.findMany({
+        where: { id: { in: itemIds }, shopId, deletedAt: null },
+        select: { id: true, isAvailable: true },
+      }),
+      this.repo.operationalFor([shopId], at),
+    ]);
     return {
-      state: computeOpenState(shop, shop.hours, at),
+      state: this.stateOf(shop, shop.hours, ops.get(shopId), at),
       unavailableItemIds: itemIds.filter((id) => !items.find((i) => i.id === id && i.isAvailable)),
     };
   }
@@ -462,8 +540,65 @@ export class ShopsService {
 
   // ───────────── Pembentuk respons ─────────────
 
-  openState(shop: Pick<Shop, 'isActive' | 'opStatus'>, hours: DayHours[]): OpenStateResponse {
-    return computeOpenState(shop, hours);
+  /**
+   * `openState` publik: jadwal + status manual + istirahat berbatas + hari libur, ditambah `busy`
+   * (pesanan berjalan ≥ maxActiveOrders). `busy` tidak mengubah `isOpen`.
+   */
+  stateOf(
+    shop: ShopOpenInput,
+    hours: DayHours[],
+    ops: ShopOperational | undefined,
+    at: Date = new Date(),
+  ): OpenStateResponse {
+    return {
+      ...computeOpenState(
+        { ...shop, breakUntil: ops?.breakUntil ?? shop.breakUntil ?? null },
+        hours,
+        at,
+        ops?.holidays ?? [],
+      ),
+      busy: ops?.busy ?? false,
+    };
+  }
+
+  /**
+   * Batas "maks. pesanan berjalan" saat checkout, di dalam transaksi checkout. Baris warung dikunci
+   * (FOR UPDATE) hanya bila batas diisi, jadi checkout paralel ke warung itu dihitung berurutan.
+   */
+  async assertCapacity(shopId: string, tx: Prisma.TransactionClient): Promise<void> {
+    const plain = await tx.$queryRaw<{ max_active_orders: number | null }[]>`
+      SELECT max_active_orders FROM shops WHERE id = ${shopId}`;
+    if (plain[0]?.max_active_orders == null) return;
+    const locked = await tx.$queryRaw<{ max_active_orders: number | null }[]>`
+      SELECT max_active_orders FROM shops WHERE id = ${shopId} FOR UPDATE`;
+    const max = locked[0]?.max_active_orders;
+    if (max == null) return;
+    const active = await tx.order.count({
+      where: { shopId, status: { in: [...CAPACITY_STATUSES] } },
+    });
+    if (active >= max) throw shopBusy();
+  }
+
+  /**
+   * Terima otomatis untuk pesanan baru (null = jangan): pengaturan aktif dan pesanan berjalan lain
+   * (selain `orderId`) masih di bawah batas warung.
+   */
+  async autoAcceptConfig(
+    shopId: string,
+    orderId: string,
+  ): Promise<{ ownerId: string; prepMinutes: number } | null> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      select: { ownerId: true, autoAccept: true, defaultPrepMinutes: true, maxActiveOrders: true },
+    });
+    if (!shop?.autoAccept) return null;
+    if (shop.maxActiveOrders !== null) {
+      const others = await this.prisma.order.count({
+        where: { shopId, id: { not: orderId }, status: { in: [...CAPACITY_STATUSES] } },
+      });
+      if (others >= shop.maxActiveOrders) return null;
+    }
+    return { ownerId: shop.ownerId, prepMinutes: shop.defaultPrepMinutes };
   }
 
   /** Kartu warung (02) — dipakai daftar warung terdekat & "Pilihan terlaris". */
@@ -478,9 +613,10 @@ export class ShopsService {
         r.banner_public_id ? { publicId: r.banner_public_id, version: r.banner_version } : null,
         640,
       ),
-      openState: computeOpenState(
+      openState: this.stateOf(
         { isActive: r.is_active, opStatus: r.op_status },
         ctx.hours.filter((h) => h.shopId === r.id),
+        ctx.ops.get(r.id),
         ctx.now,
       ),
       isFavorite: ctx.favorites.has(r.id),
@@ -542,7 +678,10 @@ export class ShopsService {
       },
     });
     const now = new Date();
-    const promos = await this.livePromos([shopId], now);
+    const [promos, ops] = await Promise.all([
+      this.livePromos([shopId], now),
+      this.repo.operationalFor([shopId], now),
+    ]);
     const specials = this.specialPrices(promos, now);
     const items = shop.menuItems.map((i) => this.menuItemResponse(i, specials));
     const menu: MenuCategoryResponse[] = shop.menuCategories.map((c) => ({
@@ -562,7 +701,7 @@ export class ShopsService {
       hours: shop.hours.map((h) => this.hoursResponse(h)),
       rating: shopRating(shop.ratingSum, shop.ratingCount),
       bannerUrl: this.uploads.publicUrl(shop.banner, 960),
-      openState: computeOpenState(shop, shop.hours),
+      openState: this.stateOf(shop, shop.hours, ops.get(shopId), now),
       recommended: items.filter((i) => i.isRecommended),
       // "Diskon untukmu" (03/03b): promo keranjang warung yang sedang berlaku.
       promos: promos
@@ -584,4 +723,24 @@ export class ShopsService {
       isFavorite: false,
     };
   }
+}
+
+/** 409 SHOP_BUSY — pesanan berjalan sudah mencapai batas warung. */
+export function shopBusy(): AppException {
+  return new AppException(
+    ErrorCode.SHOP_BUSY,
+    'Warung sedang ramai, coba lagi sebentar lagi.',
+    HttpStatus.CONFLICT,
+  );
+}
+
+export function settingsOf(
+  shop: Pick<Shop, 'autoAccept' | 'defaultPrepMinutes' | 'maxActiveOrders' | 'breakUntil'>,
+): ShopSettingsResponse {
+  return {
+    autoAccept: shop.autoAccept,
+    defaultPrepMinutes: shop.defaultPrepMinutes,
+    maxActiveOrders: shop.maxActiveOrders,
+    breakUntil: shop.breakUntil,
+  };
 }

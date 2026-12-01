@@ -11,13 +11,29 @@ export class ShopCategoryResponse {
 export class OpenStateResponse {
   @ApiProperty() isOpen!: boolean;
   @ApiProperty({
-    enum: ['INACTIVE', 'MANUAL_CLOSED', 'BREAK', 'OUTSIDE_HOURS', 'NO_SCHEDULE'],
+    enum: ['INACTIVE', 'MANUAL_CLOSED', 'BREAK', 'HOLIDAY', 'OUTSIDE_HOURS', 'NO_SCHEDULE'],
     nullable: true,
+    description: 'HOLIDAY = hari libur warung / sudah tutup lebih awal hari ini',
   })
   reason!: string | null;
-  @ApiProperty({ nullable: true, type: Date }) closesAt!: Date | null;
-  @ApiProperty({ nullable: true, type: Date, description: 'Untuk label "Tutup · buka 08.00"' })
+  @ApiProperty({
+    nullable: true,
+    type: Date,
+    description: 'Bila buka: kapan tutup (termasuk tutup lebih awal karena hari libur)',
+  })
+  closesAt!: Date | null;
+  @ApiProperty({
+    nullable: true,
+    type: Date,
+    description:
+      'Untuk label "Tutup · buka 08.00" (melewati hari libur). Saat "tutup sementara": akhir istirahat.',
+  })
   nextOpenAt!: Date | null;
+  @ApiProperty({
+    description:
+      'Warung sedang ramai (pesanan berjalan ≥ batas warung): checkout baru ditolak 409 SHOP_BUSY. Tidak mengubah isOpen.',
+  })
+  busy!: boolean;
 }
 
 export class RatingResponse {
@@ -112,10 +128,46 @@ export class ShopDetailResponse {
   @ApiProperty({ type: [MenuCategoryResponse] }) menu!: MenuCategoryResponse[];
 }
 
+export class ShopSettingsResponse {
+  @ApiProperty({ description: 'Terima pesanan baru otomatis' }) autoAccept!: boolean;
+  @ApiProperty({ enum: [10, 15, 20, 30], description: '"Siap dalam" untuk terima otomatis' })
+  defaultPrepMinutes!: number;
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    minimum: 1,
+    maximum: 50,
+    description: 'Maks. pesanan berjalan (baru/diterima/dimasak); null = tanpa batas',
+  })
+  maxActiveOrders!: number | null;
+  @ApiProperty({
+    nullable: true,
+    type: Date,
+    description: '"Tutup sementara" berakhir (buka otomatis); null = tidak sedang tutup sementara',
+  })
+  breakUntil!: Date | null;
+}
+
+export class ShopHolidayResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty({ example: '2026-12-25', description: 'Tanggal WIB' }) date!: string;
+  @ApiProperty({ nullable: true, type: String, example: 'Natal' }) note!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    example: '15:00',
+    description: 'WIB. null = tutup seharian',
+  })
+  closesEarlyAt!: string | null;
+}
+
 /** Tampilan merchant (M10): termasuk status aktif & status manual. */
 export class MerchantShopResponse extends ShopDetailResponse {
   @ApiProperty() isActive!: boolean;
   @ApiProperty({ enum: ShopOperationalStatus }) opStatus!: ShopOperationalStatus;
+  @ApiProperty({ type: ShopSettingsResponse }) settings!: ShopSettingsResponse;
+  @ApiProperty({ type: [ShopHolidayResponse], description: 'Hari libur mendatang (maks. 10)' })
+  holidays!: ShopHolidayResponse[];
 }
 
 // ───────────── "Pilihan terlaris" (01) ─────────────
