@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Queue } from 'bullmq';
+import { runInBackground } from '@/common/background/background-tasks';
 import { JOB_STATUS_EVENT, type JobStatusEvent } from '@/common/events/job-events';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
@@ -655,7 +656,9 @@ export class OrdersService {
       courierAssigned,
       at: new Date(),
     };
-    this.events.emit(JOB_STATUS_EVENT, event);
+    // Listener (chat, dispatch, notifikasi, tracking) tidak ditunggu request, tetapi dilacak agar
+    // shutdown menunggunya selesai (lihat BackgroundTasksDrain).
+    runInBackground(this.events.emitAsync(JOB_STATUS_EVENT, event));
   }
 
   /** Refund penuh: ditahan → tersedia, kuota promo dikembalikan. */

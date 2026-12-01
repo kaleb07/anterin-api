@@ -59,6 +59,7 @@ import { TicketsModule } from '@/modules/tickets/tickets.module';
 import { UploadsModule } from '@/modules/uploads/uploads.module';
 import { UsersModule } from '@/modules/users/users.module';
 import { HealthModule } from '@/health/health.module';
+import { BackgroundTasksDrain } from '@/common/background/background-tasks';
 
 @Module({
   imports: [
@@ -128,6 +129,8 @@ import { HealthModule } from '@/health/health.module';
     // Didaftarkan sebelum AuthModule → dieksekusi sebelum JwtAuthGuard & RolesGuard.
     { provide: APP_GUARD, useClass: HttpThrottlerGuard },
     { provide: APP_INTERCEPTOR, useFactory: () => new TimeoutInterceptor() },
+    // Shutdown menunggu pekerjaan latar belakang (event status pekerjaan, notifikasi area).
+    BackgroundTasksDrain,
   ],
 })
 export class AppModule {}

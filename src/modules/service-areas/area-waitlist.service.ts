@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
+import { runInBackground } from '@/common/background/background-tasks';
 import { newId } from '@/common/utils/id';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { NotificationsService } from '@/modules/notifications/notifications.service';
@@ -119,9 +120,11 @@ export class AreaWaitlistService {
    * permintaan admin tidak gagal karena notifikasi.
    */
   notifyAreaAvailableInBackground(areaId: string): void {
-    this.notifyAreaAvailable(areaId).catch((err: unknown) => {
-      this.logger.error(`Notifikasi daftar tunggu area ${areaId} gagal: ${String(err)}`);
-    });
+    runInBackground(
+      this.notifyAreaAvailable(areaId).catch((err: unknown) => {
+        this.logger.error(`Notifikasi daftar tunggu area ${areaId} gagal: ${String(err)}`);
+      }),
+    );
   }
 
   /**

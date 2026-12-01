@@ -1,4 +1,4 @@
-import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { appConfig, type AppConfig } from '@/config/app.config';
@@ -11,7 +11,7 @@ const CONNECT_ATTEMPTS = 3;
  * repository miliknya sendiri, tidak lewat repository modul lain.
  */
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService extends PrismaClient implements OnModuleInit, OnApplicationShutdown {
   constructor(
     @Inject(appConfig.KEY) cfg: AppConfig,
     @InjectPinoLogger(PrismaService.name) private readonly logger: PinoLogger,
@@ -44,7 +44,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /**
+   * Diputus di fase TERAKHIR shutdown, bukan `onModuleDestroy`: worker BullMQ ditutup lebih dulu
+   * (QueueShutdownService) dan job yang sedang berjalan masih butuh database. Prisma membuka
+   * koneksi baru secara otomatis bila ada kueri setelah `$disconnect`, jadi memutus terlalu awal
+   * justru meninggalkan koneksi yatim (terlihat di e2e: koneksi pg setelah Jest teardown).
+   */
+  async onApplicationShutdown(): Promise<void> {
     await this.$disconnect();
   }
 

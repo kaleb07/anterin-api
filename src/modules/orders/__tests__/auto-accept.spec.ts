@@ -45,7 +45,7 @@ function setup(cfg: { ownerId: string; prepMinutes: number } | null | Error) {
     ),
   } as unknown as ShopsService;
   const remove = jest.fn(() => Promise.resolve(1));
-  const emit = jest.fn();
+  const emit = jest.fn().mockResolvedValue([]);
   const svc = new OrdersService(
     prisma,
     {} as LedgerService,
@@ -56,7 +56,7 @@ function setup(cfg: { ownerId: string; prepMinutes: number } | null | Error) {
     {} as PromoRedemptionsService,
     {} as SettingsService,
     { remove } as unknown as Queue<OrderJob>,
-    { emit } as unknown as EventEmitter2,
+    { emitAsync: emit } as unknown as EventEmitter2,
     {} as NotificationsService,
   );
   return { svc, findFirst, updateMany, eventCreate, remove, emit };
