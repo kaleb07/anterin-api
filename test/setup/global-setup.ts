@@ -150,6 +150,20 @@ const DEFAULT_MENU_CATEGORIES = [
   'Lainnya',
 ];
 
+/** Kategori warung bawaan (migrasi partners_catalog), urutan = sort_order. */
+const DEFAULT_SHOP_CATEGORIES: [slug: string, name: string][] = [
+  ['makanan-berat', 'Makanan berat'],
+  ['mie-bakso', 'Mie & bakso'],
+  ['kopi-minuman', 'Kopi & minuman'],
+  ['jajanan', 'Jajanan'],
+  ['ayam-bebek', 'Ayam & bebek'],
+  ['sate-bakaran', 'Sate & bakaran'],
+  ['roti-kue', 'Roti & kue'],
+  ['nasi-goreng', 'Nasi goreng'],
+  ['seafood', 'Seafood'],
+  ['martabak', 'Martabak'],
+];
+
 /**
  * Sejak Fase 10b pesanan di luar area aktif ditolak. Test memakai titik acak terpencil (Flores) agar
  * tidak bertabrakan dengan data dev, jadi branch `ci-*` diberi satu area aktif "E2E Uji" di sana.
@@ -193,6 +207,35 @@ async function seedTestArea(databaseUrl: string): Promise<void> {
        ON CONFLICT ((lower(name))) DO UPDATE
          SET is_active = true, sort_order = EXCLUDED.sort_order, updated_at = now()`,
       [DEFAULT_MENU_CATEGORIES],
+    );
+    // Kategori warung juga bisa diganti nama/slug/urutan oleh admin di dev; test memakai slug bawaan
+    // ("mie-bakso") & daftar publik bawaan. Di branch ci-*: kategori lain dinonaktifkan dan ditaruh
+    // di belakang (masih dirujuk warung dev; nama yang bentrok dengan nama bawaan diberi akhiran),
+    // lalu 10 kategori bawaan dipulihkan menurut slug — nama diganti sementara dulu agar pertukaran
+    // nama antar-kategori tidak melanggar unique lower(name).
+    const slugs = DEFAULT_SHOP_CATEGORIES.map(([slug]) => slug);
+    const names = DEFAULT_SHOP_CATEGORIES.map(([, name]) => name);
+    await client.query(
+      `UPDATE shop_categories
+       SET is_active = false, sort_order = sort_order + 1000, updated_at = now(),
+           name = CASE WHEN lower(name) = ANY(SELECT lower(n) FROM unnest($2::text[]) n)
+                       THEN name || ' (dev)' ELSE name END
+       WHERE slug <> ALL($1::text[])`,
+      [slugs, names],
+    );
+    await client.query(
+      `UPDATE shop_categories SET name = '__e2e_' || id WHERE slug = ANY($1::text[])`,
+      [slugs],
+    );
+    await client.query(
+      `INSERT INTO shop_categories (id, slug, name, sort_order, is_active, created_at, updated_at)
+       SELECT 'ce2escat' || lpad(d.pos::text, 17, '0'), d.slug, n.name, d.pos, true, now(), now()
+       FROM unnest($1::text[]) WITH ORDINALITY AS d(slug, pos)
+       JOIN unnest($2::text[]) WITH ORDINALITY AS n(name, pos) ON n.pos = d.pos
+       ON CONFLICT (slug) DO UPDATE
+         SET name = EXCLUDED.name, sort_order = EXCLUDED.sort_order, is_active = true,
+             updated_at = now()`,
+      [slugs, names],
     );
   } finally {
     await client.end();

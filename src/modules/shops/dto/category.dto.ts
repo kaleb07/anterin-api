@@ -98,7 +98,7 @@ export class CreateShopCategoryDto {
     example: 'mie-dan-bakso',
     maxLength: CATEGORY_SLUG_MAX,
     description:
-      'kebab-case; bila kosong dibuat dari nama ("&" → "dan"). Tidak bisa diubah setelah dibuat.',
+      'kebab-case; bila kosong dibuat dari nama ("&" → "dan"). Bisa diganti manual lewat PATCH.',
   })
   @IsOptional()
   @IsString()
@@ -121,6 +121,21 @@ export class UpdateShopCategoryDto {
   @IsOptional()
   @IsTrimmedString(1, CATEGORY_NAME_MAX)
   name?: string;
+
+  @ApiPropertyOptional({
+    example: 'mie-bakso',
+    maxLength: CATEGORY_SLUG_MAX,
+    description:
+      'Ganti slug secara manual (kebab-case; tidak dibuat ulang dari nama). Warung yang memakai ' +
+      'kategori ini tetap terpasang; filter/tautan yang menyimpan slug lama harus memakai slug baru.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(CATEGORY_SLUG_MAX, { message: `Maksimal ${CATEGORY_SLUG_MAX} karakter.` })
+  @Matches(SLUG_PATTERN, {
+    message: 'Slug hanya huruf kecil, angka, dan tanda hubung (mis. mie-bakso).',
+  })
+  slug?: string;
 
   @ApiPropertyOptional({
     description: 'false = tidak tampil di filter & tidak bisa dipilih warung',

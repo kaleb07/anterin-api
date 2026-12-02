@@ -650,19 +650,34 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       .expect(201);
     expect(created.body).toMatchObject({ slug: `uji-dan-coba-${suffix}`, isActive: true });
     const id = created.body.id as string;
-    const slug = created.body.slug as string;
+    const createdSlug = created.body.slug as string;
 
     const taken = await http()
       .post('/api/v1/admin/shop-categories')
       .set('Authorization', admin)
-      .send({ name: `Lain ${suffix}`, slug })
+      .send({ name: `Lain ${suffix}`, slug: createdSlug })
       .expect(409);
     expect(taken.body.code).toBe('CATEGORY_SLUG_TAKEN');
+
+    // Slug diganti manual: format divalidasi, slug kategori lain ditolak, slug baru dipakai filter.
     await http()
       .patch(`/api/v1/admin/shop-categories/${id}`)
       .set('Authorization', admin)
-      .send({ slug: 'ganti' })
-      .expect(400); // slug tidak bisa diubah
+      .send({ slug: 'Bukan Slug' })
+      .expect(400);
+    const slugTaken = await http()
+      .patch(`/api/v1/admin/shop-categories/${id}`)
+      .set('Authorization', admin)
+      .send({ slug: 'mie-bakso' })
+      .expect(409);
+    expect(slugTaken.body.code).toBe('CATEGORY_SLUG_TAKEN');
+    const renamed = await http()
+      .patch(`/api/v1/admin/shop-categories/${id}`)
+      .set('Authorization', admin)
+      .send({ slug: `uji-${suffix}` })
+      .expect(200);
+    expect(renamed.body).toMatchObject({ id, slug: `uji-${suffix}`, name: `Uji & Coba ${suffix}` });
+    const slug = renamed.body.slug as string;
 
     // Gambar (ikon filter beranda): SVG boleh, tetapi selalu dikirim sebagai PNG
     const icon = await fakeUpload(

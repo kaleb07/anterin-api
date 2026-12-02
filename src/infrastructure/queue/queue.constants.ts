@@ -1,5 +1,8 @@
 export const QUEUE_PREFIX = 'antarin';
 
+/** Token DI koneksi Redis bersama BullMQ (QueueConnectionModule). */
+export const BULL_CONNECTION = Symbol('BULL_CONNECTION');
+
 export const QueueName = {
   MAIL: 'mail',
   /** Penghapusan aset Cloudinary & pembersihan aset yatim. */

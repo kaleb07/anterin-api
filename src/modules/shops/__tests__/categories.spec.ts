@@ -302,6 +302,50 @@ describe('CategoriesAdminService', () => {
       });
     });
 
+    it('ubah slug manual → disimpan apa adanya, dicek unik selain dirinya sendiri', async () => {
+      const t = setup();
+      t.prisma.shopCategory.findMany.mockResolvedValue([
+        { ...cat('s1'), slug: 'mie-bakso' },
+      ] as never);
+      await t.svc.updateShop('admin1', 's1', { slug: 'mie-dan-bakso' });
+      expect(t.prisma.shopCategory.count).toHaveBeenCalledWith({
+        where: { slug: 'mie-dan-bakso', id: { not: 's1' } },
+      });
+      expect(t.tx.shopCategory.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ slug: 'mie-dan-bakso' }) }),
+      );
+      expect(t.audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          before: expect.objectContaining({ slug: 'mie-bakso' }),
+          after: expect.objectContaining({ slug: 'mie-dan-bakso' }),
+        }),
+        t.tx,
+      );
+    });
+
+    it('ubah slug ke slug kategori lain → 409 CATEGORY_SLUG_TAKEN, tidak ada yang diubah', async () => {
+      const t = setup();
+      t.prisma.shopCategory.count.mockResolvedValueOnce(1);
+      const err = (await errorOf(
+        t.svc.updateShop('admin1', 's1', { slug: 'seafood' }),
+      )) as AppException;
+      expect(err.code).toBe('CATEGORY_SLUG_TAKEN');
+      expect(t.tx.shopCategory.update).not.toHaveBeenCalled();
+    });
+
+    it('slug sama dengan sekarang / tidak dikirim → slug tidak disentuh', async () => {
+      const t = setup();
+      t.prisma.shopCategory.findMany.mockResolvedValue([
+        { ...cat('s1'), slug: 'mie-bakso' },
+      ] as never);
+      await t.svc.updateShop('admin1', 's1', { slug: 'mie-bakso' });
+      await t.svc.updateShop('admin1', 's1', { isActive: false });
+      expect(t.prisma.shopCategory.count).not.toHaveBeenCalled();
+      for (const [args] of t.tx.shopCategory.update.mock.calls as [{ data: object }][]) {
+        expect(args.data).toMatchObject({ slug: undefined });
+      }
+    });
+
     it('nama sudah ada → 409 CATEGORY_NAME_TAKEN', async () => {
       const t = setup();
       t.prisma.shopCategory.count.mockResolvedValueOnce(1);

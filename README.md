@@ -142,9 +142,20 @@ pesanan baru dari aplikasi dimulai setelah ANT-2500.
 
 Konfigurasi ada di [render.yaml](render.yaml) (Blueprint) dan [Dockerfile](Dockerfile) (multi-stage, user non-root,
 tanpa devDependencies). Render menjalankan **web service** `antarin-api` (Docker, region Singapore) dan **Key Value**
-`antarin-redis` (Redis, `noeviction`, hanya jaringan internal). Database tetap Neon branch **`dev`**, sama dengan
+`antarin-redis-free` (Redis, `noeviction`, hanya jaringan internal). Database tetap Neon branch **`dev`**, sama dengan
 development lokal. Untuk saat ini GitHub, Neon & Render semuanya hanya memakai branch `dev` (Render deploy dari branch
 GitHub `dev`).
+
+Keduanya memakai plan **free** (proyek non-komersial):
+
+- **Web:** tidur setelah 15 menit tanpa request dan bangun lagi saat ada request (±30–60 detik untuk request pertama).
+  Selama tidur sapuan BullMQ (batal otomatis, offline kurir, dll.) berhenti; saat bangun sapuan memproses yang tertunda
+  dari database.
+- **Key Value:** 25 MB, 50 koneksi, tanpa persistensi. Job tertunda yang hilang saat Redis restart tetap diproses oleh
+  sapuan. Satu instance API memakai ±13 koneksi karena semua antrean BullMQ berbagi satu koneksi, jadi dua instance saat
+  deploy tetap di bawah batas.
+- **Naik plan:** web cukup ganti `plan`. Plan Key Value tidak bisa diturunkan, dan untuk berganti plan Key Value buat
+  instance baru (ganti `name` di service dan di `REDIS_URL`), lalu hapus instance lama di dashboard agar tidak ditagih.
 
 1. **Neon:** ambil connection string **pooled** branch `dev` role `app_dev` (host `-pooler`, `sslmode=require`), sama
    dengan `DATABASE_URL` di `.env`. Render tidak pernah menjalankan migrasi; yang menjalankan hanya job CI `migrate-dev`

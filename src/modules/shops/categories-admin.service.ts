@@ -327,8 +327,10 @@ export class CategoriesAdminService {
   }
 
   /**
-   * Slug tidak bisa diubah (DTO menolak field `slug`). `imagePublicId`: string = ganti, null = hapus,
-   * tidak dikirim = tetap; gambar lama dilepas dalam transaksi yang sama.
+   * `slug` boleh diganti manual (tidak dibuat ulang dari nama). Relasi warung memakai id, jadi
+   * warung tetap terpasang; hanya klien yang menyimpan slug lama (mis. filter `?category=`) perlu
+   * memakai slug baru. `imagePublicId`: string = ganti, null = hapus, tidak dikirim = tetap; gambar
+   * lama dilepas dalam transaksi yang sama.
    */
   async updateShop(
     adminId: string,
@@ -341,39 +343,50 @@ export class CategoriesAdminService {
     });
     if (!before) throw new NotFoundException();
     if (dto.name !== undefined) await this.assertShopNameFree(dto.name, id);
+    const slug = dto.slug !== undefined && dto.slug !== before.slug ? dto.slug : undefined;
+    if (slug && (await this.prisma.shopCategory.count({ where: { slug, id: { not: id } } }))) {
+      throw slugTaken();
+    }
     const replaceImage = dto.imagePublicId !== undefined;
     const image = dto.imagePublicId
       ? await this.uploads.verify(adminId, 'CATEGORY_IMAGE', dto.imagePublicId)
       : null;
-    await this.uniqueGuard(() =>
-      this.prisma.$transaction(async (tx) => {
-        const attached = image
-          ? await this.uploads.markAttached(image.asset, image.resource, tx)
-          : null;
-        const after = await tx.shopCategory.update({
-          where: { id },
-          data: {
-            name: dto.name,
-            isActive: dto.isActive,
-            ...(replaceImage && { imageAssetId: attached?.id ?? null }),
-          },
-          select: SHOP_AUDIT_FIELDS,
-        });
-        if (replaceImage && before.imageAssetId) {
-          await this.uploads.release(before.imageAssetId, tx);
-        }
-        await this.audit.record(
-          {
-            actorId: adminId,
-            action: `${SHOP}.update`,
-            entityType: SHOP,
-            entityId: id,
-            before,
-            after,
-          },
-          tx,
-        );
-      }),
+    await this.uniqueGuard(
+      () =>
+        this.prisma.$transaction(async (tx) => {
+          const attached = image
+            ? await this.uploads.markAttached(image.asset, image.resource, tx)
+            : null;
+          const after = await tx.shopCategory.update({
+            where: { id },
+            data: {
+              name: dto.name,
+              slug,
+              isActive: dto.isActive,
+              ...(replaceImage && { imageAssetId: attached?.id ?? null }),
+            },
+            select: SHOP_AUDIT_FIELDS,
+          });
+          if (replaceImage && before.imageAssetId) {
+            await this.uploads.release(before.imageAssetId, tx);
+          }
+          await this.audit.record(
+            {
+              actorId: adminId,
+              action: `${SHOP}.update`,
+              entityType: SHOP,
+              entityId: id,
+              before,
+              after,
+            },
+            tx,
+          );
+        }),
+      // Balapan: bedakan slug vs nama dengan cek ulang.
+      async () =>
+        slug && (await this.prisma.shopCategory.count({ where: { slug, id: { not: id } } }))
+          ? slugTaken()
+          : nameTaken(),
     );
     const row = (await this.listShop()).find((r) => r.id === id);
     if (!row) throw new NotFoundException();

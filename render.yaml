@@ -13,7 +13,10 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     region: singapore
-    plan: starter
+    # Free (non-komersial): tidur setelah 15 menit tanpa request dan bangun lagi saat ada request
+    # (±30–60 dtk). Selama tidur sapuan BullMQ berhenti; saat bangun sapuan memproses yang tertunda
+    # dari database. Naikkan ke starter bila API harus selalu hidup.
+    plan: free
     # Untuk saat ini GitHub, Neon & Render hanya memakai branch `dev`.
     branch: dev
     autoDeployTrigger: checksPass
@@ -48,7 +51,7 @@ services:
       - key: REDIS_URL
         fromService:
           type: keyvalue
-          name: antarin-redis
+          name: antarin-redis-free
           property: connectionString
 
       # Secret acak (≥ 32 karakter) dibuat Render saat Blueprint pertama kali dibuat. Boleh beda dari
@@ -96,11 +99,16 @@ services:
         value: Antarin
 
   # Redis untuk antrean BullMQ, cache, rate limit & adapter Socket.IO. `noeviction` wajib untuk
-  # BullMQ; plan berbayar agar data antrean (mis. batal otomatis tertunda) persisten.
+  # BullMQ.
+  # Free: 25 MB, 50 koneksi, TANPA persistensi — job tertunda hilang bila Redis restart, tetapi tiap
+  # job tertunda punya sapuan dari database sebagai jaring pengaman (paling lambat telat ±1 menit).
+  # Satu instance API memakai ±13 koneksi (koneksi BullMQ dibagi, QueueConnectionModule), jadi dua
+  # instance saat deploy tetap di bawah 50. Plan Key Value tidak bisa diturunkan: untuk pindah plan
+  # buat instance baru (ganti `name`, juga di REDIS_URL di atas) lalu hapus yang lama di dashboard.
   - type: keyvalue
-    name: antarin-redis
+    name: antarin-redis-free
     region: singapore
-    plan: starter
+    plan: free
     maxmemoryPolicy: noeviction
     # Hanya jaringan internal Render (tidak bisa diakses dari internet).
     ipAllowList: []

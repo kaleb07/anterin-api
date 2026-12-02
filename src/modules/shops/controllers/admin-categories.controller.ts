@@ -149,10 +149,12 @@ export class AdminShopCategoriesController {
 
   @Patch(':id')
   @ApiOperation({
-    summary: 'Ubah nama / aktifkan / nonaktifkan kategori warung (slug tidak bisa diubah)',
+    summary: 'Ubah nama / slug / gambar / aktifkan / nonaktifkan kategori warung',
     description:
       'Nonaktif = tidak tampil di GET /shop-categories & tidak bisa dipilih warung (warung yang ' +
-      'sudah memakainya tetap boleh mempertahankannya). 404 bila tidak ada; 409 CATEGORY_NAME_TAKEN.',
+      'sudah memakainya tetap boleh mempertahankannya). slug diganti manual (tidak mengikuti nama); ' +
+      'warung tetap terpasang, tetapi filter ?category= dengan slug lama tidak cocok lagi. ' +
+      '404 bila tidak ada; 409 CATEGORY_NAME_TAKEN / CATEGORY_SLUG_TAKEN.',
   })
   @ApiOkResponse({ type: AdminShopCategoryResponse })
   update(

@@ -1,6 +1,13 @@
 import { WorkerHost } from '@nestjs/bullmq';
-import { Injectable, type OnModuleDestroy } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  type OnApplicationShutdown,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { DiscoveryService } from '@nestjs/core';
+import type { BullRedis } from './queue-connection.module';
+import { BULL_CONNECTION } from './queue.constants';
 
 /**
  * Tutup semua worker BullMQ di fase `onModuleDestroy` — fase PERTAMA saat `app.close()` /
@@ -9,10 +16,16 @@ import { DiscoveryService } from '@nestjs/core';
  * aktif selesai, jadi job selesai selagi database & Redis masih tersambung; PrismaService baru
  * memutus koneksi di `onApplicationShutdown`. Menutup dua kali aman (BullMQ mengembalikan proses
  * penutupan yang sama).
+ *
+ * Koneksi Redis bersama BullMQ tidak ditutup oleh BullMQ, jadi diputus di sini pada fase terakhir —
+ * setelah pekerjaan latar belakang (beforeApplicationShutdown) yang mungkin masih menambah job.
  */
 @Injectable()
-export class QueueShutdownService implements OnModuleDestroy {
-  constructor(private readonly discovery: DiscoveryService) {}
+export class QueueShutdownService implements OnModuleDestroy, OnApplicationShutdown {
+  constructor(
+    private readonly discovery: DiscoveryService,
+    @Inject(BULL_CONNECTION) private readonly connection: BullRedis,
+  ) {}
 
   async onModuleDestroy(): Promise<void> {
     const closing = this.discovery
@@ -28,5 +41,10 @@ export class QueueShutdownService implements OnModuleDestroy {
         }
       });
     await Promise.allSettled(closing);
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    if (this.connection.status === 'end') return;
+    await this.connection.quit().catch(() => this.connection.disconnect());
   }
 }
