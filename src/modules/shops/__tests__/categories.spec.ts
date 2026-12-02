@@ -53,6 +53,9 @@ describe('CategoriesAdminService', () => {
         create: jest.fn((args: { data: Record<string, unknown> }) =>
           Promise.resolve({ id: 'snew', isActive: true, ...args.data }),
         ),
+        update: jest.fn((args: { data: Record<string, unknown> }) =>
+          Promise.resolve({ ...cat('s1'), slug: 'mie-bakso', ...args.data }),
+        ),
         delete: jest.fn(() => Promise.resolve({})),
       },
       $executeRaw: jest.fn(() => Promise.resolve(3)),
@@ -271,10 +274,16 @@ describe('CategoriesAdminService', () => {
       const res = await t.svc.createShop('admin1', { name: 'Sate & Bakaran' });
       expect(t.tx.shopCategory.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { name: 'Sate & Bakaran', slug: 'sate-dan-bakaran', sortOrder: 1 },
+          data: {
+            name: 'Sate & Bakaran',
+            slug: 'sate-dan-bakaran',
+            sortOrder: 1,
+            imageAssetId: null,
+          },
         }),
       );
-      expect(res).toMatchObject({ slug: 'sate-dan-bakaran', shopCount: 0 });
+      expect(res).toMatchObject({ slug: 'sate-dan-bakaran', imageUrl: null, shopCount: 0 });
+      expect(t.uploads.verify).not.toHaveBeenCalled();
       expect(t.audit.record).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'shop_category.create' }),
         t.tx,
@@ -314,6 +323,67 @@ describe('CategoriesAdminService', () => {
       expect(err.code).toBe('CATEGORY_IN_USE');
       expect(err.details).toEqual({ shopCount: 4 });
       expect(t.tx.shopCategory.delete).not.toHaveBeenCalled();
+    });
+
+    describe('gambar kategori warung (CATEGORY_IMAGE)', () => {
+      const shopRow = (extra: Record<string, unknown> = {}) =>
+        ({ ...cat('s1'), slug: 'mie-bakso', ...extra }) as never;
+
+      it('tambah dengan gambar: diverifikasi milik admin, ditandai terpakai, imageUrl', async () => {
+        const t = setup();
+        const res = await t.svc.createShop('admin1', { name: 'Kopi', imagePublicId: 'pid1' });
+        expect(t.uploads.verify).toHaveBeenCalledWith('admin1', 'CATEGORY_IMAGE', 'pid1');
+        expect(t.uploads.markAttached).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'asset-new' }),
+          expect.anything(),
+          t.tx,
+        );
+        expect(t.tx.shopCategory.create).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ imageAssetId: 'asset-new' }) }),
+        );
+        expect(res.imageUrl).toBe('https://cdn.test/antarin/test/public/category_image/admin1/x');
+      });
+
+      it('ganti gambar: aset baru dipasang, aset lama dilepas', async () => {
+        const t = setup();
+        t.prisma.shopCategory.findUnique.mockResolvedValueOnce(
+          shopRow({ imageAssetId: 'asset-old' }),
+        );
+        t.prisma.shopCategory.findMany.mockResolvedValueOnce([shopRow()]);
+        await t.svc.updateShop('admin1', 's1', { imagePublicId: 'pid2' });
+        expect(t.tx.shopCategory.update).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ imageAssetId: 'asset-new' }) }),
+        );
+        expect(t.uploads.release).toHaveBeenCalledWith('asset-old', t.tx);
+      });
+
+      it('imagePublicId null → gambar dihapus; tidak dikirim → gambar tetap', async () => {
+        const t = setup();
+        t.prisma.shopCategory.findUnique.mockResolvedValue(shopRow({ imageAssetId: 'asset-old' }));
+        t.prisma.shopCategory.findMany.mockResolvedValue([shopRow()]);
+        await t.svc.updateShop('admin1', 's1', { imagePublicId: null });
+        expect(t.uploads.verify).not.toHaveBeenCalled();
+        expect(t.tx.shopCategory.update).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ imageAssetId: null }) }),
+        );
+        expect(t.uploads.release).toHaveBeenCalledWith('asset-old', t.tx);
+
+        t.uploads.release.mockClear();
+        await t.svc.updateShop('admin1', 's1', { name: 'Mie & bakso' });
+        const data = (t.tx.shopCategory.update.mock.calls.at(-1)![0] as { data: object }).data;
+        expect(data).not.toHaveProperty('imageAssetId');
+        expect(t.uploads.release).not.toHaveBeenCalled();
+      });
+
+      it('hapus kategori warung → gambarnya ikut dilepas', async () => {
+        const t = setup();
+        t.prisma.shopCategory.findUnique.mockResolvedValueOnce(
+          shopRow({ imageAssetId: 'asset-old' }),
+        );
+        await t.svc.deleteShop('admin1', 's1');
+        expect(t.tx.shopCategory.delete).toHaveBeenCalledWith({ where: { id: 's1' } });
+        expect(t.uploads.release).toHaveBeenCalledWith('asset-old', t.tx);
+      });
     });
 
     it('urutan dengan id ganda → 400 VALIDATION_ERROR', async () => {

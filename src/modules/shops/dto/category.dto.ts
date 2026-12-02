@@ -107,6 +107,13 @@ export class CreateShopCategoryDto {
     message: 'Slug hanya huruf kecil, angka, dan tanda hubung (mis. mie-bakso).',
   })
   slug?: string;
+
+  @ApiPropertyOptional({ description: `Gambar kategori (opsional). ${IMAGE_DESC}` })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  @Matches(/^[A-Za-z0-9/_-]+$/)
+  imagePublicId?: string;
 }
 
 export class UpdateShopCategoryDto {
@@ -121,6 +128,18 @@ export class UpdateShopCategoryDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description: `Ganti gambar; null = hapus gambar; tidak dikirim = tetap. ${IMAGE_DESC}`,
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(255)
+  @Matches(/^[A-Za-z0-9/_-]+$/)
+  imagePublicId?: string | null;
 }
 
 export class AdminShopCategoryResponse {
@@ -129,5 +148,11 @@ export class AdminShopCategoryResponse {
   @ApiProperty({ example: 'Mie & bakso' }) name!: string;
   @ApiProperty() sortOrder!: number;
   @ApiProperty() isActive!: boolean;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'URL gambar (CDN), null bila belum ada',
+  })
+  imageUrl!: string | null;
   @ApiProperty({ description: 'Jumlah warung yang memakai kategori ini' }) shopCount!: number;
 }

@@ -30,6 +30,16 @@ const MENU_AUDIT_FIELDS = {
   imageAssetId: true,
 } satisfies Prisma.MenuCategorySelect;
 
+/** Kolom kategori warung untuk audit log (sebelum/sesudah) — termasuk aset gambar. */
+const SHOP_AUDIT_FIELDS = {
+  id: true,
+  slug: true,
+  name: true,
+  sortOrder: true,
+  isActive: true,
+  imageAssetId: true,
+} satisfies Prisma.ShopCategorySelect;
+
 const nameTaken = () =>
   new AppException(
     ErrorCode.CATEGORY_NAME_TAKEN,
@@ -241,12 +251,16 @@ export class CategoriesAdminService {
     const [rows, usage] = await Promise.all([
       this.prisma.shopCategory.findMany({
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        select: { id: true, slug: true, name: true, sortOrder: true, isActive: true },
+        select: { id: true, slug: true, name: true, sortOrder: true, isActive: true, image: true },
       }),
       this.prisma.shopCategoryOnShop.groupBy({ by: ['categoryId'], _count: { _all: true } }),
     ]);
     const counts = new Map(usage.map((u) => [u.categoryId, u._count._all]));
-    return rows.map((r) => ({ ...r, shopCount: counts.get(r.id) ?? 0 }));
+    return rows.map(({ image, ...r }) => ({
+      ...r,
+      imageUrl: this.uploads.publicUrl(image, CATEGORY_IMAGE_WIDTH),
+      shopCount: counts.get(r.id) ?? 0,
+    }));
   }
 
   async createShop(
@@ -264,13 +278,25 @@ export class CategoriesAdminService {
     }
     await this.assertShopNameFree(dto.name);
     if (await this.prisma.shopCategory.count({ where: { slug } })) throw slugTaken();
+    // Verifikasi unggahan SEBELUM transaksi (cek Cloudinary), ditandai terpakai di dalamnya.
+    const image = dto.imagePublicId
+      ? await this.uploads.verify(adminId, 'CATEGORY_IMAGE', dto.imagePublicId)
+      : null;
     const created = await this.uniqueGuard(
       () =>
         this.prisma.$transaction(async (tx) => {
+          const attached = image
+            ? await this.uploads.markAttached(image.asset, image.resource, tx)
+            : null;
           const last = await tx.shopCategory.aggregate({ _max: { sortOrder: true } });
           const row = await tx.shopCategory.create({
-            data: { name: dto.name, slug, sortOrder: (last._max.sortOrder ?? 0) + 1 },
-            select: { id: true, slug: true, name: true, sortOrder: true, isActive: true },
+            data: {
+              name: dto.name,
+              slug,
+              sortOrder: (last._max.sortOrder ?? 0) + 1,
+              imageAssetId: attached?.id ?? null,
+            },
+            select: SHOP_AUDIT_FIELDS,
           });
           await this.audit.record(
             {
@@ -282,16 +308,28 @@ export class CategoriesAdminService {
             },
             tx,
           );
-          return row;
+          return { row, attached };
         }),
       // Balapan: bedakan slug vs nama dengan cek ulang.
       async () =>
         (await this.prisma.shopCategory.count({ where: { slug } })) ? slugTaken() : nameTaken(),
     );
-    return { ...created, shopCount: 0 };
+    const { id, name, sortOrder, isActive } = created.row;
+    return {
+      id,
+      slug: created.row.slug,
+      name,
+      sortOrder,
+      isActive,
+      imageUrl: this.uploads.publicUrl(created.attached, CATEGORY_IMAGE_WIDTH),
+      shopCount: 0,
+    };
   }
 
-  /** Slug tidak bisa diubah (DTO menolak field `slug`). */
+  /**
+   * Slug tidak bisa diubah (DTO menolak field `slug`). `imagePublicId`: string = ganti, null = hapus,
+   * tidak dikirim = tetap; gambar lama dilepas dalam transaksi yang sama.
+   */
   async updateShop(
     adminId: string,
     id: string,
@@ -299,17 +337,31 @@ export class CategoriesAdminService {
   ): Promise<AdminShopCategoryResponse> {
     const before = await this.prisma.shopCategory.findUnique({
       where: { id },
-      select: { id: true, slug: true, name: true, sortOrder: true, isActive: true },
+      select: SHOP_AUDIT_FIELDS,
     });
     if (!before) throw new NotFoundException();
     if (dto.name !== undefined) await this.assertShopNameFree(dto.name, id);
+    const replaceImage = dto.imagePublicId !== undefined;
+    const image = dto.imagePublicId
+      ? await this.uploads.verify(adminId, 'CATEGORY_IMAGE', dto.imagePublicId)
+      : null;
     await this.uniqueGuard(() =>
       this.prisma.$transaction(async (tx) => {
+        const attached = image
+          ? await this.uploads.markAttached(image.asset, image.resource, tx)
+          : null;
         const after = await tx.shopCategory.update({
           where: { id },
-          data: { name: dto.name, isActive: dto.isActive },
-          select: { id: true, slug: true, name: true, sortOrder: true, isActive: true },
+          data: {
+            name: dto.name,
+            isActive: dto.isActive,
+            ...(replaceImage && { imageAssetId: attached?.id ?? null }),
+          },
+          select: SHOP_AUDIT_FIELDS,
         });
+        if (replaceImage && before.imageAssetId) {
+          await this.uploads.release(before.imageAssetId, tx);
+        }
         await this.audit.record(
           {
             actorId: adminId,
@@ -323,12 +375,9 @@ export class CategoriesAdminService {
         );
       }),
     );
-    const shopCount = await this.prisma.shopCategoryOnShop.count({ where: { categoryId: id } });
-    const row = await this.prisma.shopCategory.findUniqueOrThrow({
-      where: { id },
-      select: { id: true, slug: true, name: true, sortOrder: true, isActive: true },
-    });
-    return { ...row, shopCount };
+    const row = (await this.listShop()).find((r) => r.id === id);
+    if (!row) throw new NotFoundException();
+    return row;
   }
 
   async reorderShop(adminId: string, ids: string[]): Promise<AdminShopCategoryResponse[]> {
@@ -355,11 +404,11 @@ export class CategoriesAdminService {
     return this.listShop();
   }
 
-  /** 409 CATEGORY_IN_USE bila masih dipakai warung mana pun. */
+  /** 409 CATEGORY_IN_USE bila masih dipakai warung mana pun. Gambarnya ikut dihapus. */
   async deleteShop(adminId: string, id: string): Promise<void> {
     const before = await this.prisma.shopCategory.findUnique({
       where: { id },
-      select: { id: true, slug: true, name: true, sortOrder: true, isActive: true },
+      select: SHOP_AUDIT_FIELDS,
     });
     if (!before) throw new NotFoundException();
     const shopCount = await this.prisma.shopCategoryOnShop.count({ where: { categoryId: id } });
@@ -367,6 +416,7 @@ export class CategoriesAdminService {
     try {
       await this.prisma.$transaction(async (tx) => {
         await tx.shopCategory.delete({ where: { id } });
+        await this.uploads.release(before.imageAssetId, tx);
         await this.audit.record(
           { actorId: adminId, action: `${SHOP}.delete`, entityType: SHOP, entityId: id, before },
           tx,

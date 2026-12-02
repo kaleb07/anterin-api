@@ -8,6 +8,16 @@ export class ShopCategoryResponse {
   @ApiProperty({ example: 'Mie & bakso' }) name!: string;
 }
 
+/** Kategori warung aktif untuk filter beranda (GET /shop-categories) — dengan ikon. */
+export class ShopCategoryOptionResponse extends ShopCategoryResponse {
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Gambar kategori (CDN, SVG dikirim sebagai PNG), null bila belum ada',
+  })
+  imageUrl!: string | null;
+}
+
 export class OpenStateResponse {
   @ApiProperty() isOpen!: boolean;
   @ApiProperty({

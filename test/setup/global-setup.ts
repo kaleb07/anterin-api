@@ -139,6 +139,17 @@ function describeError(err: unknown): string {
 /** Kotak area uji yang menampung `randomBase()` (+ geseran ≤ 6 km) di partner-helpers. */
 export const E2E_AREA = { minLng: 120.98, minLat: -8.61, maxLng: 121.42, maxLat: -8.1 };
 
+/** Kategori menu bawaan (migrasi global_categories), urutan = sort_order. */
+const DEFAULT_MENU_CATEGORIES = [
+  'Makanan utama',
+  'Nasi',
+  'Mie & bakso',
+  'Camilan',
+  'Minuman',
+  'Paket hemat',
+  'Lainnya',
+];
+
 /**
  * Sejak Fase 10b pesanan di luar area aktif ditolak. Test memakai titik acak terpencil (Flores) agar
  * tidak bertabrakan dengan data dev, jadi branch `ci-*` diberi satu area aktif "E2E Uji" di sana.
@@ -172,6 +183,17 @@ async function seedTestArea(databaseUrl: string): Promise<void> {
     // Pengaturan A09 (tarif, komisi, batas top up/tarik, batas waktu) juga bisa diubah admin di dev;
     // test menghitung dengan nilai BAWAAN. Tanpa baris, SettingsService memakai default skemanya.
     await client.query(`DELETE FROM settings`);
+    // Kategori menu global bisa diganti nama/dihapus admin di dev; test memilih kategori bawaan
+    // menurut nama ("Mie & bakso", "Minuman"). Pastikan 7 kategori bawaan ada, aktif & urutannya
+    // bawaan (kategori dev lain tetap ada — masih dirujuk menu warisan dev).
+    await client.query(
+      `INSERT INTO menu_categories (id, name, sort_order, is_active, created_at, updated_at)
+       SELECT 'ce2emcat' || lpad(d.pos::text, 17, '0'), d.name, d.pos, true, now(), now()
+       FROM unnest($1::text[]) WITH ORDINALITY AS d(name, pos)
+       ON CONFLICT ((lower(name))) DO UPDATE
+         SET is_active = true, sort_order = EXCLUDED.sort_order, updated_at = now()`,
+      [DEFAULT_MENU_CATEGORIES],
+    );
   } finally {
     await client.end();
   }

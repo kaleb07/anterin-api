@@ -299,6 +299,7 @@ model UploadedAsset {
   orderPickupProof    Order?           @relation("OrderPickupProof")
   orderDeliveryProof  Order?           @relation("OrderDeliveryProof")
   menuCategoryImage   MenuCategory?    @relation("MenuCategoryImage")
+  shopCategoryImage   ShopCategory?    @relation("ShopCategoryImage")
   ticketPhoto         TicketPhoto?     @relation("TicketPhoto")
 
   @@index([status, createdAt])
@@ -419,14 +420,17 @@ model CourierWorkArea {
 /// besar/kecil — unique index ekspresi lower(name) ditulis manual di migrasi (bukan di skema).
 /// Nonaktif = tidak tampil di filter & tidak bisa dipilih warung baru; tautan lama tetap.
 model ShopCategory {
-  id        String   @id @default(cuid())
-  slug      String   @unique
-  name      String
-  sortOrder Int      @default(0) @map("sort_order")
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String
+  sortOrder    Int      @default(0) @map("sort_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  /// Gambar kategori (opsional, CATEGORY_IMAGE di Cloudinary) — ikon filter beranda pelanggan.
+  imageAssetId String?  @unique @map("image_asset_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
+  image UploadedAsset?       @relation("ShopCategoryImage", fields: [imageAssetId], references: [id], onDelete: SetNull)
   shops ShopCategoryOnShop[]
 
   @@map("shop_categories")

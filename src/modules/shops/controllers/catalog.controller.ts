@@ -20,11 +20,10 @@ import {
 import { type AuthedRequest, CurrentUser, Public, Roles } from '@/common/decorators';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
-import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { BestSellersQueryDto, ListShopsQueryDto, ShopDetailQueryDto } from '../dto/shop.dto';
 import {
   BestSellersResponse,
-  ShopCategoryResponse,
+  ShopCategoryOptionResponse,
   ShopDetailResponse,
   ShopListResponse,
 } from '../dto/shop.response';
@@ -42,20 +41,15 @@ class FavoriteResponse {
 export class CatalogController {
   constructor(
     private readonly shops: ShopsService,
-    private readonly prisma: PrismaService,
     private readonly bestSellers: BestSellersService,
   ) {}
 
   @Public()
   @Get('shop-categories')
   @ApiOperation({ summary: 'Kategori warung aktif (filter layar 02, pilihan profil warung)' })
-  @ApiOkResponse({ type: [ShopCategoryResponse] })
-  categories(): Promise<ShopCategoryResponse[]> {
-    return this.prisma.shopCategory.findMany({
-      where: { isActive: true },
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      select: { slug: true, name: true },
-    });
+  @ApiOkResponse({ type: [ShopCategoryOptionResponse] })
+  categories(): Promise<ShopCategoryOptionResponse[]> {
+    return this.shops.categoryOptions();
   }
 
   @Public()

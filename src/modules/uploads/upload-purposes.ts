@@ -43,8 +43,12 @@ export const PURPOSE_RULES: Record<UploadPurpose, PurposeRule> = {
   DELIVERY_PROOF: { roles: [UserRole.COURIER], delivery: 'authenticated', formats: IMAGES },
   /** Bukti transfer penarikan dari admin (A04), dikirim ke mitra. */
   TRANSFER_PROOF: { roles: [UserRole.ADMIN], delivery: 'authenticated', formats: IMAGES_AND_PDF },
-  /** Gambar kategori menu global (admin), tampil publik di aplikasi. */
-  CATEGORY_IMAGE: { roles: [UserRole.ADMIN], delivery: 'upload', formats: IMAGES },
+  /**
+   * Gambar kategori menu & kategori warung (admin), tampil publik di aplikasi. SVG diizinkan (ikon),
+   * tetapi selalu DIKIRIM sebagai PNG (lihat `publicImageUrl` rasterize) – SVG mentah tidak
+   * pernah disajikan ke aplikasi.
+   */
+  CATEGORY_IMAGE: { roles: [UserRole.ADMIN], delivery: 'upload', formats: [...IMAGES, 'svg'] },
 };
 
 /** `antarin/dev/private/partner_document/<ownerId>` */

@@ -664,6 +664,28 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       .send({ slug: 'ganti' })
       .expect(400); // slug tidak bisa diubah
 
+    // Gambar (ikon filter beranda): SVG boleh, tetapi selalu dikirim sebagai PNG
+    const icon = await fakeUpload(
+      ctx,
+      () =>
+        http()
+          .post('/api/v1/uploads/signature')
+          .set('Authorization', admin)
+          .send({ purpose: 'CATEGORY_IMAGE' }),
+      { format: 'svg' },
+    );
+    const withImage = await http()
+      .patch(`/api/v1/admin/shop-categories/${id}`)
+      .set('Authorization', admin)
+      .send({ imagePublicId: icon })
+      .expect(200);
+    expect(withImage.body.imageUrl).toEqual(expect.stringContaining('f_png'));
+    expect(withImage.body.imageUrl).toEqual(expect.stringContaining(icon));
+    const shown = await http().get('/api/v1/shop-categories').expect(200);
+    expect(
+      (shown.body as { slug: string; imageUrl: string | null }[]).find((c) => c.slug === slug),
+    ).toMatchObject({ imageUrl: withImage.body.imageUrl as string });
+
     await http()
       .patch(`/api/v1/admin/shop-categories/${id}`)
       .set('Authorization', admin)
@@ -692,5 +714,9 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       .delete(`/api/v1/admin/shop-categories/${id}`)
       .set('Authorization', admin)
       .expect(204);
+    // Gambar kategori yang dihapus ikut dilepas
+    expect(
+      await ctx.app.get(PrismaService).uploadedAsset.count({ where: { publicId: icon } }),
+    ).toBe(0);
   });
 });

@@ -51,14 +51,23 @@ export function privateDownloadUrl(opts: {
   return `https://api.cloudinary.com/v1_1/${opts.cloudName}/image/download?${qs.toString()}`;
 }
 
-/** URL CDN publik dengan transformasi (f_auto/q_auto juga membuang metadata EXIF). */
+/**
+ * URL CDN publik dengan transformasi (f_auto/q_auto juga membuang metadata EXIF).
+ * `rasterize` (aset SVG): paksa PNG agar SVG mentah – yang bisa memuat skrip – tidak pernah
+ * dikirim ke klien.
+ */
 export function publicImageUrl(opts: {
   cloudName: string;
   publicId: string;
   version?: number | null;
   width?: number;
+  rasterize?: boolean;
 }): string {
-  const t = ['f_auto', 'q_auto', ...(opts.width ? ['c_limit', `w_${opts.width}`] : [])].join(',');
+  const t = [
+    opts.rasterize ? 'f_png' : 'f_auto',
+    'q_auto',
+    ...(opts.width ? ['c_limit', `w_${opts.width}`] : []),
+  ].join(',');
   const v = opts.version ? `v${opts.version}/` : '';
   return `https://res.cloudinary.com/${opts.cloudName}/image/upload/${t}/${v}${opts.publicId}`;
 }

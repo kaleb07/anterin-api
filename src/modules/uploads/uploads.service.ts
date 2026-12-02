@@ -191,9 +191,10 @@ export class UploadsService implements OnModuleInit {
     for (const a of assets) await this.release(a.id, tx);
   }
 
-  /** URL CDN publik (menu, banner, avatar). */
+  /** URL CDN publik (menu, banner, avatar, kategori). Aset SVG selalu dikirim sebagai PNG. */
   publicUrl(
-    asset: Pick<UploadedAsset, 'publicId' | 'version'> | null | undefined,
+    asset:
+      (Pick<UploadedAsset, 'publicId' | 'version'> & { format?: string | null }) | null | undefined,
     width?: number,
   ): string | null {
     if (!asset) return null;
@@ -202,6 +203,7 @@ export class UploadsService implements OnModuleInit {
       publicId: asset.publicId,
       version: asset.version,
       width,
+      rasterize: asset.format?.toLowerCase() === 'svg',
     });
   }
 

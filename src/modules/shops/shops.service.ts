@@ -23,6 +23,7 @@ import type {
 } from './dto/shop.dto';
 import type {
   MenuCategoryResponse,
+  ShopCategoryOptionResponse,
   MenuItemResponse,
   MerchantShopResponse,
   OpenStateResponse,
@@ -267,6 +268,20 @@ export class ShopsService {
   }
 
   /** Data jemput untuk pesanan (Fase 6): pemilik (penerima hasil), nama, alamat, titik. */
+  /** GET /shop-categories: kategori warung AKTIF (urut sortOrder → nama) + ikon. */
+  async categoryOptions(): Promise<ShopCategoryOptionResponse[]> {
+    const rows = await this.prisma.shopCategory.findMany({
+      where: { isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      select: { slug: true, name: true, image: true },
+    });
+    return rows.map((c) => ({
+      slug: c.slug,
+      name: c.name,
+      imageUrl: this.uploads.publicUrl(c.image, CATEGORY_IMAGE_WIDTH),
+    }));
+  }
+
   async pickupInfo(shopId: string): Promise<PickupInfo> {
     const shop = await this.prisma.shop.findUnique({
       where: { id: shopId },

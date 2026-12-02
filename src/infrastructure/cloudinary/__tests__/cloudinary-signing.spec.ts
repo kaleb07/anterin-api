@@ -62,4 +62,16 @@ describe('cloudinary-signing', () => {
       'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,c_limit,w_480/v12/a/b',
     );
   });
+
+  it('publicImageUrl rasterize (SVG) memaksa PNG', () => {
+    expect(
+      publicImageUrl({
+        cloudName: 'demo',
+        publicId: 'a/ikon',
+        version: 3,
+        width: 240,
+        rasterize: true,
+      }),
+    ).toBe('https://res.cloudinary.com/demo/image/upload/f_png,q_auto,c_limit,w_240/v3/a/ikon');
+  });
 });
