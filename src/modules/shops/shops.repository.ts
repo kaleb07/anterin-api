@@ -148,10 +148,17 @@ export class ShopsRepository {
     return rows[0] ? Number(rows[0].d) : null;
   }
 
-  /** Id kategori dari slug; panjang hasil < input berarti ada slug tak dikenal. */
-  async categoryIdsBySlugs(slugs: string[]): Promise<string[]> {
+  /**
+   * Id kategori warung dari slug yang boleh dipilih: kategori AKTIF, atau yang sudah terpasang di
+   * `shopId` (kategori yang dinonaktifkan admin boleh dipertahankan warung lama). Panjang hasil < input
+   * berarti ada slug tak dikenal / nonaktif.
+   */
+  async selectableCategoryIdsBySlugs(slugs: string[], shopId: string | null): Promise<string[]> {
     const rows = await this.prisma.shopCategory.findMany({
-      where: { slug: { in: slugs } },
+      where: {
+        slug: { in: slugs },
+        OR: [{ isActive: true }, ...(shopId ? [{ shops: { some: { shopId } } }] : [])],
+      },
       select: { id: true },
     });
     return rows.map((r) => r.id);

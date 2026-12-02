@@ -11,6 +11,7 @@ import {
   activeMerchant,
   createAdmin,
   fakeUpload,
+  menuCategoryId,
   offsetKm,
   randomBase,
   registerMerchant,
@@ -113,18 +114,16 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
     let itemId: string;
     let soldOutId: string;
 
-    it('kategori & menu: harga integer, foto CDN, habis, rekomendasi', async () => {
+    it('kategori global & menu: harga integer, foto CDN, habis, rekomendasi', async () => {
       const t = near.token;
-      const mie = await http()
+      // Kategori menu global (dikelola admin); merchant hanya memilih.
+      const mieId = await menuCategoryId(ctx, t, 'Mie & bakso');
+      const minumId = await menuCategoryId(ctx, t, 'Minuman');
+      await http()
         .post('/api/v1/merchant/menu-categories')
         .set('Authorization', t)
-        .send({ name: 'Mie & bakso' })
-        .expect(201);
-      const minum = await http()
-        .post('/api/v1/merchant/menu-categories')
-        .set('Authorization', t)
-        .send({ name: 'Minuman', sortOrder: 2 })
-        .expect(201);
+        .send({ name: 'Buatan merchant' })
+        .expect(404);
 
       const photo = await fakeUpload(ctx, () =>
         http()
@@ -136,7 +135,7 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
         .post('/api/v1/merchant/menu-items')
         .set('Authorization', t)
         .send({
-          categoryId: mie.body.id,
+          categoryId: mieId,
           name: 'Bakmi ayam pangsit',
           price: 27500,
           isRecommended: true,
@@ -150,14 +149,14 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       const bad = await http()
         .post('/api/v1/merchant/menu-items')
         .set('Authorization', t)
-        .send({ categoryId: mie.body.id, name: 'Murah', price: 1.5 })
+        .send({ categoryId: mieId, name: 'Murah', price: 1.5 })
         .expect(400);
       expect(bad.body.code).toBe('VALIDATION_ERROR');
 
       const tea = await http()
         .post('/api/v1/merchant/menu-items')
         .set('Authorization', t)
-        .send({ categoryId: minum.body.id, name: 'Es teh manis', price: 6000 })
+        .send({ categoryId: minumId, name: 'Es teh manis', price: 6000 })
         .expect(201);
       soldOutId = tea.body.id as string;
       await http()
@@ -166,11 +165,158 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
         .send({ isAvailable: false })
         .expect(200);
 
-      // Kategori berisi menu tidak bisa dihapus
-      await http()
-        .delete(`/api/v1/merchant/menu-categories/${mie.body.id}`)
-        .set('Authorization', t)
+      // GET /merchant/menu: hanya kategori berisi menu warung ini, urut sortOrder global
+      const menu = await http().get('/api/v1/merchant/menu').set('Authorization', t).expect(200);
+      expect((menu.body as { name: string }[]).map((c) => c.name)).toEqual([
+        'Mie & bakso',
+        'Minuman',
+      ]);
+    });
+
+    it('admin: kategori menu global – tambah, nonaktifkan, hapus (409 bila dipakai)', async () => {
+      const t = near.token;
+      const name = `Uji ${Date.now().toString(36)}`;
+      const created = await http()
+        .post('/api/v1/admin/menu-categories')
+        .set('Authorization', admin)
+        .send({ name })
+        .expect(201);
+      expect(created.body).toMatchObject({ name, isActive: true, itemCount: 0, shopCount: 0 });
+      const id = created.body.id as string;
+      const dup = await http()
+        .post('/api/v1/admin/menu-categories')
+        .set('Authorization', admin)
+        .send({ name: name.toUpperCase() })
         .expect(409);
+      expect(dup.body.code).toBe('CATEGORY_NAME_TAKEN');
+
+      const item = await http()
+        .post('/api/v1/merchant/menu-items')
+        .set('Authorization', t)
+        .send({ categoryId: id, name: 'Menu kategori uji', price: 9000 })
+        .expect(201);
+      await http()
+        .patch(`/api/v1/admin/menu-categories/${id}`)
+        .set('Authorization', admin)
+        .send({ isActive: false })
+        .expect(200);
+      const options = await http()
+        .get('/api/v1/merchant/menu-categories')
+        .set('Authorization', t)
+        .expect(200);
+      expect((options.body as { id: string }[]).map((c) => c.id)).not.toContain(id);
+      const invalid = await http()
+        .post('/api/v1/merchant/menu-items')
+        .set('Authorization', t)
+        .send({ categoryId: id, name: 'Menu baru', price: 9000 })
+        .expect(400);
+      expect(invalid.body.code).toBe('MENU_CATEGORY_INVALID');
+      // Mempertahankan kategori nonaktif yang sudah terpasang tetap boleh
+      await http()
+        .patch(`/api/v1/merchant/menu-items/${item.body.id as string}`)
+        .set('Authorization', t)
+        .send({ categoryId: id, price: 9500 })
+        .expect(200);
+
+      const order = (
+        await http().get('/api/v1/admin/menu-categories').set('Authorization', admin).expect(200)
+      ).body as { id: string }[];
+      const bad = await http()
+        .put('/api/v1/admin/menu-categories/order')
+        .set('Authorization', admin)
+        .send({ ids: order.slice(1).map((c) => c.id) })
+        .expect(400);
+      expect(bad.body.code).toBe('VALIDATION_ERROR');
+
+      // Dipakai menu (walau sudah dihapus) → 409; nonaktifkan saja
+      await http()
+        .delete(`/api/v1/merchant/menu-items/${item.body.id as string}`)
+        .set('Authorization', t)
+        .expect(204);
+      const inUse = await http()
+        .delete(`/api/v1/admin/menu-categories/${id}`)
+        .set('Authorization', admin)
+        .expect(409);
+      expect(inUse.body.code).toBe('CATEGORY_IN_USE');
+    });
+
+    it('admin: gambar kategori menu (CATEGORY_IMAGE) – opsional, tampil ke merchant & pelanggan, ganti/hapus', async () => {
+      const t = near.token;
+      const sign = (token: string) => () =>
+        http()
+          .post('/api/v1/uploads/signature')
+          .set('Authorization', token)
+          .send({ purpose: 'CATEGORY_IMAGE' });
+      // Hanya admin yang boleh mengunggah gambar kategori
+      const forbidden = await sign(t)().expect(403);
+      expect(forbidden.body.code).toBe('UPLOAD_PURPOSE_FORBIDDEN');
+
+      const first = await fakeUpload(ctx, sign(admin), { format: 'webp' });
+      const name = `Gambar ${Date.now().toString(36)}`;
+      const created = await http()
+        .post('/api/v1/admin/menu-categories')
+        .set('Authorization', admin)
+        .send({ name, imagePublicId: first })
+        .expect(201);
+      expect(created.body.imageUrl).toEqual(expect.stringContaining(first));
+      const id = created.body.id as string;
+
+      const options = await http()
+        .get('/api/v1/merchant/menu-categories')
+        .set('Authorization', t)
+        .expect(200);
+      expect(
+        (options.body as { id: string; imageUrl: string | null }[]).find((c) => c.id === id),
+      ).toMatchObject({ imageUrl: expect.stringContaining(first) });
+      const item = await http()
+        .post('/api/v1/merchant/menu-items')
+        .set('Authorization', t)
+        .send({ categoryId: id, name: 'Menu bergambar', price: 7000 })
+        .expect(201);
+      const detail = await http().get(`/api/v1/shops/${shopIds.near}`).expect(200);
+      expect(
+        (detail.body.menu as { id: string; imageUrl: string | null }[]).find((c) => c.id === id),
+      ).toMatchObject({ imageUrl: expect.stringContaining(first) });
+      // Dihapus lagi agar test berikutnya (detail & terlaris warung ini) tidak ikut terpengaruh.
+      await http()
+        .delete(`/api/v1/merchant/menu-items/${item.body.id as string}`)
+        .set('Authorization', t)
+        .expect(204);
+
+      // Unggahan yang sama tidak bisa dipakai dua kali; ganti → aset lama dilepas
+      const reused = await http()
+        .post('/api/v1/admin/menu-categories')
+        .set('Authorization', admin)
+        .send({ name: `${name} 2`, imagePublicId: first })
+        .expect(400);
+      expect(reused.body.code).toBe('UPLOAD_INVALID');
+      const second = await fakeUpload(ctx, sign(admin));
+      const replaced = await http()
+        .patch(`/api/v1/admin/menu-categories/${id}`)
+        .set('Authorization', admin)
+        .send({ imagePublicId: second })
+        .expect(200);
+      expect(replaced.body.imageUrl).toEqual(expect.stringContaining(second));
+      expect(
+        await ctx.app.get(PrismaService).uploadedAsset.count({ where: { publicId: first } }),
+      ).toBe(0);
+
+      // Ubah nama tanpa imagePublicId → gambar tetap; null → dihapus
+      const renamed = await http()
+        .patch(`/api/v1/admin/menu-categories/${id}`)
+        .set('Authorization', admin)
+        .send({ name: `${name} baru` })
+        .expect(200);
+      expect(renamed.body.imageUrl).toEqual(expect.stringContaining(second));
+      const cleared = await http()
+        .patch(`/api/v1/admin/menu-categories/${id}`)
+        .set('Authorization', admin)
+        .send({ imagePublicId: null })
+        .expect(200);
+      expect(cleared.body.imageUrl).toBeNull();
+      expect(
+        await ctx.app.get(PrismaService).uploadedAsset.count({ where: { publicId: second } }),
+      ).toBe(0);
     });
 
     it('pencarian menemukan warung lewat nama menu', async () => {
@@ -493,5 +639,58 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       'Seafood',
       'Martabak',
     ]);
+  });
+
+  it('admin: kategori warung – slug otomatis, nonaktif tersembunyi, hapus hanya bila tak dipakai', async () => {
+    const suffix = Date.now().toString(36);
+    const created = await http()
+      .post('/api/v1/admin/shop-categories')
+      .set('Authorization', admin)
+      .send({ name: `Uji & Coba ${suffix}` })
+      .expect(201);
+    expect(created.body).toMatchObject({ slug: `uji-dan-coba-${suffix}`, isActive: true });
+    const id = created.body.id as string;
+    const slug = created.body.slug as string;
+
+    const taken = await http()
+      .post('/api/v1/admin/shop-categories')
+      .set('Authorization', admin)
+      .send({ name: `Lain ${suffix}`, slug })
+      .expect(409);
+    expect(taken.body.code).toBe('CATEGORY_SLUG_TAKEN');
+    await http()
+      .patch(`/api/v1/admin/shop-categories/${id}`)
+      .set('Authorization', admin)
+      .send({ slug: 'ganti' })
+      .expect(400); // slug tidak bisa diubah
+
+    await http()
+      .patch(`/api/v1/admin/shop-categories/${id}`)
+      .set('Authorization', admin)
+      .send({ isActive: false })
+      .expect(200);
+    const pub = await http().get('/api/v1/shop-categories').expect(200);
+    expect((pub.body as { slug: string }[]).map((c) => c.slug)).not.toContain(slug);
+    const rejected = await http()
+      .patch('/api/v1/merchant/shop')
+      .set('Authorization', near.token)
+      .send({ categorySlugs: [slug] })
+      .expect(400);
+    expect(rejected.body.code).toBe('VALIDATION_ERROR');
+
+    const list = (
+      await http().get('/api/v1/admin/shop-categories').set('Authorization', admin).expect(200)
+    ).body as { id: string; slug: string; shopCount: number }[];
+    const mie = list.find((c) => c.slug === 'mie-bakso')!;
+    expect(mie.shopCount).toBeGreaterThan(0);
+    const inUse = await http()
+      .delete(`/api/v1/admin/shop-categories/${mie.id}`)
+      .set('Authorization', admin)
+      .expect(409);
+    expect(inUse.body.code).toBe('CATEGORY_IN_USE');
+    await http()
+      .delete(`/api/v1/admin/shop-categories/${id}`)
+      .set('Authorization', admin)
+      .expect(204);
   });
 });

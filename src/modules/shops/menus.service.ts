@@ -1,17 +1,19 @@
-import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
-import { ErrorCode } from '@/common/constants/error-codes';
-import { AppException } from '@/common/exceptions/app.exception';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { UploadedAsset } from '@/infrastructure/prisma/generated/client';
 import type { CloudinaryResource } from '@/infrastructure/cloudinary/cloudinary.client';
 import { UploadsService } from '@/modules/uploads/uploads.service';
+import {
+  CATEGORY_IMAGE_WIDTH,
+  assertSelectableCategory,
+  compareCategories,
+} from './category-rules';
+import type { CreateMenuItemDto, UpdateMenuItemDto } from './dto/menu.dto';
 import type {
-  CreateMenuCategoryDto,
-  CreateMenuItemDto,
-  UpdateMenuCategoryDto,
-  UpdateMenuItemDto,
-} from './dto/menu.dto';
-import type { MenuCategoryResponse, MenuItemResponse } from './dto/shop.response';
+  MenuCategoryOptionResponse,
+  MenuCategoryResponse,
+  MenuItemResponse,
+} from './dto/shop.response';
 import { ShopsService } from './shops.service';
 
 /** Menu warung milik merchant yang login. Semua query di-scope `shopId` milik merchant (anti-IDOR). */
@@ -23,55 +25,31 @@ export class MenusService {
     private readonly uploads: UploadsService,
   ) {}
 
-  /** M04 – semua kategori & menu, termasuk yang habis. */
+  /**
+   * M04 – menu warung per kategori GLOBAL, termasuk yang habis. Hanya kategori yang berisi ≥1 menu
+   * (belum dihapus) warung ini, urut sortOrder global.
+   */
   async list(ownerId: string): Promise<MenuCategoryResponse[]> {
     return (await this.shops.getMerchantShop(ownerId)).menu;
   }
 
-  async createCategory(ownerId: string, dto: CreateMenuCategoryDto) {
-    const shopId = await this.shops.getOwnedShopId(ownerId);
-    return this.prisma.menuCategory.create({
-      data: { shopId, name: dto.name, sortOrder: dto.sortOrder ?? 0 },
-      select: { id: true, name: true, sortOrder: true },
+  /** Pilihan kategori saat menambah/mengubah menu: kategori global AKTIF, urut sortOrder → nama. */
+  async categoryOptions(): Promise<MenuCategoryOptionResponse[]> {
+    const rows = await this.prisma.menuCategory.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, sortOrder: true, image: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
     });
-  }
-
-  async updateCategory(ownerId: string, id: string, dto: UpdateMenuCategoryDto) {
-    const shopId = await this.shops.getOwnedShopId(ownerId);
-    await this.ownedCategory(shopId, id);
-    return this.prisma.menuCategory.update({
-      where: { id },
-      data: { name: dto.name, sortOrder: dto.sortOrder },
-      select: { id: true, name: true, sortOrder: true },
-    });
-  }
-
-  async deleteCategory(ownerId: string, id: string): Promise<void> {
-    const shopId = await this.shops.getOwnedShopId(ownerId);
-    await this.ownedCategory(shopId, id);
-    const inUse = await this.prisma.menuItem.count({ where: { categoryId: id, deletedAt: null } });
-    if (inUse > 0) {
-      throw new AppException(
-        ErrorCode.MENU_CATEGORY_IN_USE,
-        'Pindahkan atau hapus menu di kategori ini terlebih dahulu.',
-        HttpStatus.CONFLICT,
-      );
-    }
-    // Item terhapus (soft) yang masih merujuk kategori ini ikut dipindah agar FK tetap valid.
-    const fallback = await this.prisma.menuItem.count({ where: { categoryId: id } });
-    if (fallback > 0) {
-      throw new AppException(
-        ErrorCode.MENU_CATEGORY_IN_USE,
-        'Kategori masih dirujuk riwayat menu; ubah namanya saja.',
-        HttpStatus.CONFLICT,
-      );
-    }
-    await this.prisma.menuCategory.delete({ where: { id } });
+    return rows.sort(compareCategories).map((c) => ({
+      id: c.id,
+      name: c.name,
+      imageUrl: this.uploads.publicUrl(c.image, CATEGORY_IMAGE_WIDTH),
+    }));
   }
 
   async createItem(ownerId: string, dto: CreateMenuItemDto): Promise<MenuItemResponse> {
     const shopId = await this.shops.getOwnedShopId(ownerId);
-    await this.ownedCategory(shopId, dto.categoryId);
+    await this.selectableCategory(dto.categoryId);
     const photo = dto.photoPublicId
       ? await this.uploads.verify(ownerId, 'MENU_PHOTO', dto.photoPublicId)
       : null;
@@ -100,7 +78,10 @@ export class MenusService {
   async updateItem(ownerId: string, id: string, dto: UpdateMenuItemDto): Promise<MenuItemResponse> {
     const shopId = await this.shops.getOwnedShopId(ownerId);
     const existing = await this.ownedItem(shopId, id);
-    if (dto.categoryId) await this.ownedCategory(shopId, dto.categoryId);
+    // Kategori baru wajib aktif; kategori yang sudah terpasang boleh dipertahankan walau nonaktif.
+    if (dto.categoryId && dto.categoryId !== existing.categoryId) {
+      await this.selectableCategory(dto.categoryId, existing.categoryId);
+    }
 
     let photo: { asset: UploadedAsset; resource: CloudinaryResource } | null = null;
     if (dto.photoPublicId)
@@ -150,16 +131,13 @@ export class MenusService {
     });
   }
 
-  private async ownedCategory(shopId: string, id: string): Promise<void> {
-    const found = await this.prisma.menuCategory.count({ where: { id, shopId } });
-    if (!found) {
-      throw new AppException(
-        ErrorCode.VALIDATION_ERROR,
-        'Data yang dikirim tidak valid.',
-        HttpStatus.BAD_REQUEST,
-        [{ field: 'categoryId', messages: ['Kategori menu tidak ditemukan.'] }],
-      );
-    }
+  /** 400 MENU_CATEGORY_INVALID bila kategori global tidak ada / nonaktif. */
+  private async selectableCategory(id: string, currentCategoryId?: string): Promise<void> {
+    const category = await this.prisma.menuCategory.findUnique({
+      where: { id },
+      select: { id: true, isActive: true },
+    });
+    assertSelectableCategory(category, currentCategoryId);
   }
 
   private async ownedItem(shopId: string, id: string) {

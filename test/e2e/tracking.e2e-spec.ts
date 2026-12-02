@@ -11,12 +11,13 @@ import { TrackingService } from '@/modules/tracking/tracking.service';
 import { registerAndVerify } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
-  type Ctx,
-  type RegisteredPartner,
-  SETUP_TIMEOUT_MS,
   activeCourier,
   activeMerchant,
   createAdmin,
+  type Ctx,
+  menuCategoryId,
+  type RegisteredPartner,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 import {
   collect,
@@ -508,14 +509,11 @@ describe('Dispatch & live tracking (e2e)', () => {
       const shopId = (
         await http().get('/api/v1/merchant/shop').set('Authorization', merchant.token)
       ).body.id;
-      const cat = await http()
-        .post('/api/v1/merchant/menu-categories')
-        .set('Authorization', merchant.token)
-        .send({ name: 'Menu' });
+      const categoryId = await menuCategoryId(ctx, merchant.token);
       const item = await http()
         .post('/api/v1/merchant/menu-items')
         .set('Authorization', merchant.token)
-        .send({ categoryId: cat.body.id, name: 'Bakmi ayam', price: 22_000 })
+        .send({ categoryId: categoryId, name: 'Bakmi ayam', price: 22_000 })
         .expect(201);
       const body = {
         shopId,

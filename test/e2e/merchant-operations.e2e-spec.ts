@@ -8,14 +8,15 @@ import { ShopsService } from '@/modules/shops/shops.service';
 import { registerAndVerify } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
-  type Ctx,
-  type RegisteredPartner,
-  SETUP_TIMEOUT_MS,
   activeCourier,
   activeMerchant,
   createAdmin,
+  type Ctx,
+  menuCategoryId,
   offsetKm,
   randomBase,
+  type RegisteredPartner,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 import { connectSocket, listen, nextEvent } from '../utils/socket-helpers';
 import { fundCustomer } from '../utils/wallet-helpers';
@@ -54,16 +55,13 @@ describe('Operasional warung (e2e)', () => {
     courier = await activeCourier(ctx, admin, { name: 'Andi Pratama' });
     otherCourier = await activeCourier(ctx, admin, { name: 'Budi Santoso' });
     shopId = (await http().get('/api/v1/merchant/shop').set(auth())).body.id as string;
-    const cat = await http()
-      .post('/api/v1/merchant/menu-categories')
-      .set(auth())
-      .send({ name: 'Menu' });
+    const categoryId = await menuCategoryId(ctx, merchant.token);
     const item = async (name: string, price: number) =>
       (
         await http()
           .post('/api/v1/merchant/menu-items')
           .set(auth())
-          .send({ categoryId: cat.body.id, name, price })
+          .send({ categoryId: categoryId, name, price })
           .expect(201)
       ).body.id as string;
     menu = { bakmi: await item('Bakmi ayam', 20_000), esteh: await item('Es teh manis', 5_000) };

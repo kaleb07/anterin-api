@@ -259,6 +259,8 @@ enum UploadPurpose {
   TRANSFER_PROOF
   /// Foto bukti serah terima kurir (makanan & kirim barang) — privat.
   DELIVERY_PROOF
+  /// Gambar kategori menu global (admin) — publik via CDN.
+  CATEGORY_IMAGE
 }
 
 enum UploadStatus {
@@ -296,6 +298,7 @@ model UploadedAsset {
   parcelDeliveryProof Parcel?          @relation("ParcelDeliveryProof")
   orderPickupProof    Order?           @relation("OrderPickupProof")
   orderDeliveryProof  Order?           @relation("OrderDeliveryProof")
+  menuCategoryImage   MenuCategory?    @relation("MenuCategoryImage")
   ticketPhoto         TicketPhoto?     @relation("TicketPhoto")
 
   @@index([status, createdAt])
@@ -411,12 +414,18 @@ model CourierWorkArea {
 
 // ───────────────────────────── Warung & menu (Fase 3) ─────────────────────────────
 
-/// Kategori warung (Mie & bakso, Kopi & minuman, ...). Dikelola lewat seed.
+/// Kategori warung (Mie & bakso, Kopi & minuman, ...). Dikelola admin (A-kategori); data awal dari migrasi.
+/// Slug tidak bisa diubah setelah dibuat (dipakai filter & URL). Nama unik tanpa membedakan huruf
+/// besar/kecil — unique index ekspresi lower(name) ditulis manual di migrasi (bukan di skema).
+/// Nonaktif = tidak tampil di filter & tidak bisa dipilih warung baru; tautan lama tetap.
 model ShopCategory {
-  id        String @id @default(cuid())
-  slug      String @unique
+  id        String   @id @default(cuid())
+  slug      String   @unique
   name      String
-  sortOrder Int    @default(0) @map("sort_order")
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   shops ShopCategoryOnShop[]
 
@@ -456,16 +465,15 @@ model Shop {
   createdAt          DateTime                             @default(now()) @map("created_at")
   updatedAt          DateTime                             @updatedAt @map("updated_at")
 
-  owner          User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  banner         UploadedAsset?       @relation("ShopBanner", fields: [bannerAssetId], references: [id], onDelete: SetNull)
-  categories     ShopCategoryOnShop[]
-  hours          ShopHours[]
-  holidays       ShopHoliday[]
-  menuCategories MenuCategory[]
-  menuItems      MenuItem[]
-  favoritedBy    FavoriteShop[]
-  promos         Promo[]
-  orders         Order[]
+  owner       User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  banner      UploadedAsset?       @relation("ShopBanner", fields: [bannerAssetId], references: [id], onDelete: SetNull)
+  categories  ShopCategoryOnShop[]
+  hours       ShopHours[]
+  holidays    ShopHoliday[]
+  menuItems   MenuItem[]
+  favoritedBy FavoriteShop[]
+  promos      Promo[]
+  orders      Order[]
 
   @@index([location], map: "shops_location_gist", type: Gist)
   @@index([name(ops: raw("gin_trgm_ops"))], map: "shops_name_trgm", type: Gin)
@@ -516,17 +524,23 @@ model ShopHoliday {
   @@map("shop_holidays")
 }
 
+/// Kategori menu GLOBAL (Makanan utama, Nasi, Minuman, ...) — dikelola admin, dipilih merchant saat
+/// menambah menu. Nama unik tanpa membedakan huruf besar/kecil: unique index ekspresi lower(name)
+/// ditulis manual di migrasi (bukan di skema). Nonaktif = tidak bisa dipilih untuk menu baru; menu
+/// lama tetap tampil di kategorinya. Hapus hanya bila tidak dirujuk menu mana pun (FK Restrict).
 model MenuCategory {
-  id        String   @id @default(cuid())
-  shopId    String   @map("shop_id")
-  name      String
-  sortOrder Int      @default(0) @map("sort_order")
-  createdAt DateTime @default(now()) @map("created_at")
+  id           String   @id @default(cuid())
+  name         String
+  sortOrder    Int      @default(0) @map("sort_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  /// Gambar kategori (opsional, CATEGORY_IMAGE di Cloudinary).
+  imageAssetId String?  @unique @map("image_asset_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  shop  Shop       @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  image UploadedAsset? @relation("MenuCategoryImage", fields: [imageAssetId], references: [id], onDelete: SetNull)
   items MenuItem[]
 
-  @@unique([shopId, name])
   @@map("menu_categories")
 }
 
@@ -554,6 +568,7 @@ model MenuItem {
   orderItems OrderItem[]
 
   @@index([shopId, deletedAt])
+  @@index([categoryId])
   @@index([name(ops: raw("gin_trgm_ops"))], map: "menu_items_name_trgm", type: Gin)
   @@map("menu_items")
 }

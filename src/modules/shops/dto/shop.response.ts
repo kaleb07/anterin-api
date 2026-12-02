@@ -87,11 +87,30 @@ export class MenuItemResponse {
   @ApiProperty({ nullable: true, type: Date }) specialEndsAt!: Date | null;
 }
 
+/** Kelompok menu per kategori GLOBAL (hanya kategori yang berisi menu warung ini). */
 export class MenuCategoryResponse {
-  @ApiProperty() id!: string;
+  @ApiProperty({ description: 'Id kategori menu global' }) id!: string;
   @ApiProperty() name!: string;
-  @ApiProperty() sortOrder!: number;
+  @ApiProperty({ description: 'Urutan global (diatur admin)' }) sortOrder!: number;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Gambar kategori (CDN), null bila belum ada',
+  })
+  imageUrl!: string | null;
   @ApiProperty({ type: [MenuItemResponse] }) items!: MenuItemResponse[];
+}
+
+/** Pilihan kategori menu untuk merchant (kategori global aktif). */
+export class MenuCategoryOptionResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty({ example: 'Minuman' }) name!: string;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Gambar kategori (CDN), null bila belum ada',
+  })
+  imageUrl!: string | null;
 }
 
 export class ShopPromoSummaryResponse {

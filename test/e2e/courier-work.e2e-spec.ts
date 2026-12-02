@@ -10,15 +10,16 @@ import { CourierPresenceService } from '@/modules/tracking/courier-presence.serv
 import { registerAndVerify } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
-  type Ctx,
-  type RegisteredPartner,
-  SETUP_TIMEOUT_MS,
   activeCourier,
   activeMerchant,
   createAdmin,
+  type Ctx,
   fakeUpload,
+  menuCategoryId,
   offsetKm,
   randomBase,
+  type RegisteredPartner,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 import { connectSocket, listen, mintAccessToken, nextEvent } from '../utils/socket-helpers';
 import { fundCustomer } from '../utils/wallet-helpers';
@@ -117,16 +118,13 @@ describe('Kurir: tahap, riwayat, statistik & status (e2e)', () => {
     courier = await activeCourier(ctx, admin, { name: 'Dodi Kurniawan' });
     shopId = (await http().get('/api/v1/merchant/shop').set('Authorization', merchant.token)).body
       .id as string;
-    const cat = await http()
-      .post('/api/v1/merchant/menu-categories')
-      .set('Authorization', merchant.token)
-      .send({ name: 'Menu' });
+    const categoryId = await menuCategoryId(ctx, merchant.token);
     const item = async (name: string, price: number) =>
       (
         await http()
           .post('/api/v1/merchant/menu-items')
           .set('Authorization', merchant.token)
-          .send({ categoryId: cat.body.id, name, price })
+          .send({ categoryId: categoryId, name, price })
           .expect(201)
       ).body.id as string;
     menu = { bakmi: await item('Bakmi ayam', 22_000), esteh: await item('Es teh', 6_000) };

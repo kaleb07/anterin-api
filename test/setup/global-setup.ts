@@ -165,6 +165,13 @@ async function seedTestArea(databaseUrl: string): Promise<void> {
       `UPDATE promos SET status = 'INACTIVE', updated_at = now()
        WHERE shop_id IS NULL AND status = 'ACTIVE'`,
     );
+    // Template email/halaman bisa diubah admin di dev (A10). Test membaca OTP & isi email dari
+    // template BAWAAN, jadi template warisan dev dihapus (versinya ikut, ON DELETE CASCADE);
+    // TemplatesService.onModuleInit membuat ulang template bawaan saat aplikasi test start.
+    await client.query(`DELETE FROM templates`);
+    // Pengaturan A09 (tarif, komisi, batas top up/tarik, batas waktu) juga bisa diubah admin di dev;
+    // test menghitung dengan nilai BAWAAN. Tanpa baris, SettingsService memakai default skemanya.
+    await client.query(`DELETE FROM settings`);
   } finally {
     await client.end();
   }

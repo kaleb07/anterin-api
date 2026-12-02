@@ -5,14 +5,15 @@ import { OrdersService } from '@/modules/orders/orders.service';
 import { registerAndVerify, TEST_PASSWORD } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
-  type Ctx,
-  type RegisteredPartner,
-  SETUP_TIMEOUT_MS,
   activeCourier,
   activeMerchant,
   createAdmin,
+  type Ctx,
+  menuCategoryId,
   offsetKm,
   randomBase,
+  type RegisteredPartner,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 import { balances, fundCustomer } from '../utils/wallet-helpers';
 
@@ -43,15 +44,12 @@ describe('Admin, template & pengaturan (e2e)', () => {
     courier = await activeCourier(ctx, admin);
     shopId = (await http().get('/api/v1/merchant/shop').set('Authorization', merchant.token)).body
       .id;
-    const cat = await http()
-      .post('/api/v1/merchant/menu-categories')
-      .set('Authorization', merchant.token)
-      .send({ name: 'Menu' });
+    const categoryId = await menuCategoryId(ctx, merchant.token);
     menuItemId = (
       await http()
         .post('/api/v1/merchant/menu-items')
         .set('Authorization', merchant.token)
-        .send({ categoryId: cat.body.id, name: 'Nasi goreng', price: 20_000 })
+        .send({ categoryId: categoryId, name: 'Nasi goreng', price: 20_000 })
         .expect(201)
     ).body.id;
   }, SETUP_TIMEOUT_MS);

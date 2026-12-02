@@ -119,6 +119,21 @@ export async function attachPartnerDocs(
   return ids;
 }
 
+/**
+ * Id kategori menu GLOBAL aktif (dikelola admin; daftar bawaan dari migrasi global_categories) lewat
+ * GET /merchant/menu-categories. Tanpa `name` → kategori pertama.
+ */
+export async function menuCategoryId(ctx: Ctx, token: string, name?: string): Promise<string> {
+  const res = await http(ctx)
+    .get('/api/v1/merchant/menu-categories')
+    .set('Authorization', token)
+    .expect(200);
+  const list = res.body as { id: string; name: string }[];
+  const found = name ? list.find((c) => c.name === name) : list[0];
+  if (!found) throw new Error(`Kategori menu "${name ?? '(pertama)'}" tidak ditemukan.`);
+  return found.id;
+}
+
 /** Daftar merchant lewat API: akun → lengkapi data → kirim untuk ditinjau (status REVIEW). */
 export async function registerMerchant(
   ctx: Ctx,

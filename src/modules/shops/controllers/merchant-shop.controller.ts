@@ -24,13 +24,7 @@ import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { AttachAssetDto } from '@/modules/uploads/uploads.dto';
 import { PartnerActiveGuard } from '@/modules/partners/access/partner-active.guard';
-import {
-  CreateMenuCategoryDto,
-  CreateMenuItemDto,
-  SetAvailabilityDto,
-  UpdateMenuCategoryDto,
-  UpdateMenuItemDto,
-} from '../dto/menu.dto';
+import { CreateMenuItemDto, SetAvailabilityDto, UpdateMenuItemDto } from '../dto/menu.dto';
 import {
   CreateShopHolidayDto,
   PauseShopDto,
@@ -40,6 +34,7 @@ import {
   UpdateShopStatusDto,
 } from '../dto/shop.dto';
 import {
+  MenuCategoryOptionResponse,
   MenuCategoryResponse,
   MenuItemResponse,
   MerchantShopResponse,
@@ -69,7 +64,13 @@ export class MerchantShopController {
   }
 
   @Patch('shop')
-  @ApiOperation({ summary: 'Ubah nama/kategori/telepon/deskripsi warung' })
+  @ApiOperation({
+    summary: 'Ubah nama/kategori/telepon/deskripsi warung',
+    description:
+      'categorySlugs: tiap slug harus kategori warung AKTIF, atau sudah terpasang di warung ini ' +
+      '(kategori yang dinonaktifkan admin boleh dipertahankan). Selain itu 400 VALIDATION_ERROR ' +
+      '(field categorySlugs).',
+  })
   @ApiOkResponse({ type: MerchantShopResponse })
   update(
     @CurrentUser() u: AuthUser,
@@ -179,41 +180,32 @@ export class MerchantShopController {
   }
 
   @Get('menu')
-  @ApiOperation({ summary: 'Semua kategori & menu termasuk yang habis (M04)' })
+  @ApiOperation({
+    summary: 'Menu per kategori, termasuk yang habis (M04)',
+    description:
+      'Dikelompokkan per kategori menu GLOBAL; hanya kategori yang berisi ≥1 menu (belum dihapus) ' +
+      'warung ini, urut sortOrder global. Kategori nonaktif tetap tampil bila masih berisi menu.',
+  })
   @ApiOkResponse({ type: [MenuCategoryResponse] })
   menu(@CurrentUser() u: AuthUser): Promise<MenuCategoryResponse[]> {
     return this.menus.list(u.id);
   }
 
-  @Post('menu-categories')
-  @ApiOperation({ summary: 'Tambah kategori menu' })
-  createCategory(@CurrentUser() u: AuthUser, @Body() dto: CreateMenuCategoryDto) {
-    return this.menus.createCategory(u.id, dto);
-  }
-
-  @Patch('menu-categories/:id')
-  @ApiOperation({ summary: 'Ubah kategori menu' })
-  updateCategory(
-    @CurrentUser() u: AuthUser,
-    @Param('id', ParseCuidPipe) id: string,
-    @Body() dto: UpdateMenuCategoryDto,
-  ) {
-    return this.menus.updateCategory(u.id, id, dto);
-  }
-
-  @Delete('menu-categories/:id')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Hapus kategori (409 bila masih berisi menu)' })
-  @ApiNoContentResponse()
-  deleteCategory(
-    @CurrentUser() u: AuthUser,
-    @Param('id', ParseCuidPipe) id: string,
-  ): Promise<void> {
-    return this.menus.deleteCategory(u.id, id);
+  @Get('menu-categories')
+  @ApiOperation({
+    summary: 'Pilihan kategori menu (global, aktif) untuk form tambah/ubah menu',
+    description: 'Dikelola admin; urut sortOrder lalu nama. Merchant tidak bisa menambah kategori.',
+  })
+  @ApiOkResponse({ type: [MenuCategoryOptionResponse] })
+  menuCategories(): Promise<MenuCategoryOptionResponse[]> {
+    return this.menus.categoryOptions();
   }
 
   @Post('menu-items')
-  @ApiOperation({ summary: 'Tambah menu (M05)' })
+  @ApiOperation({
+    summary: 'Tambah menu (M05)',
+    description: '400 MENU_CATEGORY_INVALID bila categoryId tidak ada / kategori nonaktif.',
+  })
   @ApiCreatedResponse({ type: MenuItemResponse })
   createItem(
     @CurrentUser() u: AuthUser,
@@ -223,7 +215,12 @@ export class MerchantShopController {
   }
 
   @Patch('menu-items/:id')
-  @ApiOperation({ summary: 'Ubah menu (M05)' })
+  @ApiOperation({
+    summary: 'Ubah menu (M05)',
+    description:
+      'Bila categoryId diganti, kategori baru harus aktif (400 MENU_CATEGORY_INVALID); ' +
+      'mempertahankan kategori yang kini nonaktif tetap boleh.',
+  })
   @ApiOkResponse({ type: MenuItemResponse })
   updateItem(
     @CurrentUser() u: AuthUser,

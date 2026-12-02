@@ -8,14 +8,15 @@ import { CourierPresenceService } from '@/modules/tracking/courier-presence.serv
 import { registerAndVerify } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
-  type Ctx,
-  type RegisteredPartner,
-  SETUP_TIMEOUT_MS,
   activeCourier,
   activeMerchant,
   createAdmin,
+  type Ctx,
+  menuCategoryId,
   offsetKm,
   randomBase,
+  type RegisteredPartner,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 import { collect, connectSocket, emitAck, listen, nextEvent, sleep } from '../utils/socket-helpers';
 import { fundCustomer } from '../utils/wallet-helpers';
@@ -100,15 +101,12 @@ describe('Admin tiket: eskalasi & ganti kurir (e2e)', () => {
     b = await activeCourier(ctx, admin, { name: 'Bayu Pengganti' });
     shopId = (await http().get('/api/v1/merchant/shop').set('Authorization', merchant.token)).body
       .id as string;
-    const cat = await http()
-      .post('/api/v1/merchant/menu-categories')
-      .set('Authorization', merchant.token)
-      .send({ name: 'Menu' });
+    const categoryId = await menuCategoryId(ctx, merchant.token);
     menuItemId = (
       await http()
         .post('/api/v1/merchant/menu-items')
         .set('Authorization', merchant.token)
-        .send({ categoryId: cat.body.id, name: 'Nasi goreng', price: 20_000 })
+        .send({ categoryId: categoryId, name: 'Nasi goreng', price: 20_000 })
         .expect(201)
     ).body.id as string;
   }, SETUP_TIMEOUT_MS);

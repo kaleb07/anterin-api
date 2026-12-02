@@ -6,12 +6,13 @@ import { foodDeliveryFee } from '@/modules/pricing/delivery-fee';
 import { registerAndVerify } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
-  type Ctx,
-  type RegisteredPartner,
-  SETUP_TIMEOUT_MS,
   activeCourier,
   activeMerchant,
   createAdmin,
+  type Ctx,
+  menuCategoryId,
+  type RegisteredPartner,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 import { fundCustomer } from '../utils/wallet-helpers';
 
@@ -220,15 +221,12 @@ describe('Area layanan configurable (e2e)', () => {
       });
       shopId = (await http().get('/api/v1/merchant/shop').set('Authorization', merchant.token)).body
         .id;
-      const cat = await http()
-        .post('/api/v1/merchant/menu-categories')
-        .set('Authorization', merchant.token)
-        .send({ name: 'Menu' });
+      const categoryId = await menuCategoryId(ctx, merchant.token);
       menuItemId = (
         await http()
           .post('/api/v1/merchant/menu-items')
           .set('Authorization', merchant.token)
-          .send({ categoryId: cat.body.id, name: 'Jagung bose', price: 20_000 })
+          .send({ categoryId: categoryId, name: 'Jagung bose', price: 20_000 })
           .expect(201)
       ).body.id;
       const { login } = await registerAndVerify(http, ctx.mail, 'sumba');

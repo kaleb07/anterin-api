@@ -32,6 +32,7 @@ import type {
   ShopListItemResponse,
   ShopListResponse,
 } from './dto/shop.response';
+import { CATEGORY_IMAGE_WIDTH, type CategoryRef, groupMenuByCategory } from './category-rules';
 import {
   type DayHours,
   type ShopOpenInput,
@@ -156,14 +157,24 @@ export class ShopsService {
     });
   }
 
-  async resolveCategoryIds(slugs: string[]): Promise<string[]> {
-    const ids = await this.repo.categoryIdsBySlugs(slugs);
-    if (ids.length !== slugs.length) {
+  /**
+   * Slug kategori warung → id. Tiap slug harus kategori AKTIF atau sudah terpasang di `shopId`;
+   * selain itu 400 VALIDATION_ERROR (field categorySlugs).
+   */
+  async resolveCategoryIds(slugs: string[], shopId: string | null = null): Promise<string[]> {
+    const unique = [...new Set(slugs)];
+    const ids = await this.repo.selectableCategoryIdsBySlugs(unique, shopId);
+    if (ids.length !== unique.length) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
         'Data yang dikirim tidak valid.',
         HttpStatus.BAD_REQUEST,
-        [{ field: 'categorySlugs', messages: ['Kategori tidak dikenal.'] }],
+        [
+          {
+            field: 'categorySlugs',
+            messages: ['Kategori tidak dikenal atau sudah tidak tersedia.'],
+          },
+        ],
       );
     }
     return ids;
@@ -174,7 +185,8 @@ export class ShopsService {
   /** Buat/ubah data warung dari pendaftaran (langkah 2) — warung belum tampil (isActive=false). */
   async upsertFromRegistration(ownerId: string, dto: UpsertShopDto): Promise<string> {
     const hours = this.toDayHours(dto.hours);
-    const categoryIds = await this.resolveCategoryIds(dto.categorySlugs);
+    const current = await this.prisma.shop.findUnique({ where: { ownerId }, select: { id: true } });
+    const categoryIds = await this.resolveCategoryIds(dto.categorySlugs, current?.id ?? null);
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.shop.findUnique({ where: { ownerId }, select: { id: true } });
       const data = {
@@ -337,7 +349,9 @@ export class ShopsService {
 
   async updateProfile(ownerId: string, dto: UpdateShopProfileDto): Promise<MerchantShopResponse> {
     const shopId = await this.getOwnedShopId(ownerId);
-    const categoryIds = dto.categorySlugs ? await this.resolveCategoryIds(dto.categorySlugs) : null;
+    const categoryIds = dto.categorySlugs
+      ? await this.resolveCategoryIds(dto.categorySlugs, shopId)
+      : null;
     await this.prisma.$transaction(async (tx) => {
       await tx.shop.update({
         where: { id: shopId },
@@ -664,18 +678,19 @@ export class ShopsService {
     const shop: ShopWithMedia & {
       hours: DayHours[];
       categories: { category: { slug: string; name: string } }[];
-      menuCategories: { id: string; name: string; sortOrder: number }[];
-      menuItems: ItemWithPhoto[];
+      menuItems: (ItemWithPhoto & { category: CategoryRef & { image: UploadedAsset | null } })[];
     } = await this.prisma.shop.findUniqueOrThrow({
       where: { id: shopId },
       include: {
         banner: true,
         hours: { orderBy: { dayOfWeek: 'asc' } },
         categories: { include: { category: true }, orderBy: { category: { sortOrder: 'asc' } } },
-        menuCategories: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
         menuItems: {
           where: { deletedAt: null },
-          include: { photo: true },
+          include: {
+            photo: true,
+            category: { select: { id: true, name: true, sortOrder: true, image: true } },
+          },
           orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
         },
       },
@@ -687,12 +702,16 @@ export class ShopsService {
     ]);
     const specials = this.specialPrices(promos, now);
     const items = shop.menuItems.map((i) => this.menuItemResponse(i, specials));
-    const menu: MenuCategoryResponse[] = shop.menuCategories.map((c) => ({
-      id: c.id,
-      name: c.name,
-      sortOrder: c.sortOrder,
-      items: items.filter((i) => i.categoryId === c.id),
-    }));
+    // Menu per kategori GLOBAL: hanya kategori yang berisi menu warung ini, urut sortOrder global.
+    const menu: MenuCategoryResponse[] = groupMenuByCategory(
+      items,
+      shop.menuItems.map(({ category: c }) => ({
+        id: c.id,
+        name: c.name,
+        sortOrder: c.sortOrder,
+        imageUrl: this.uploads.publicUrl(c.image, CATEGORY_IMAGE_WIDTH),
+      })),
+    );
     return {
       id: shop.id,
       name: shop.name,

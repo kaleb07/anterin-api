@@ -6,12 +6,13 @@ import { SettingsService } from '@/modules/settings/settings.service';
 import { registerAndVerify } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
-  type Ctx,
-  type RegisteredPartner,
   activeMerchant,
   createAdmin,
+  type Ctx,
+  menuCategoryId,
   offsetKm,
   randomBase,
+  type RegisteredPartner,
   SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 
@@ -79,16 +80,13 @@ describe('Promo & harga (e2e)', () => {
     shopId = (await http().get('/api/v1/merchant/shop').set('Authorization', merchant.token)).body
       .id as string;
 
-    const cat = await http()
-      .post('/api/v1/merchant/menu-categories')
-      .set('Authorization', merchant.token)
-      .send({ name: 'Menu' });
+    const categoryId = await menuCategoryId(ctx, merchant.token);
     const item = async (name: string, price: number) =>
       (
         await http()
           .post('/api/v1/merchant/menu-items')
           .set('Authorization', merchant.token)
-          .send({ categoryId: cat.body.id, name, price })
+          .send({ categoryId: categoryId, name, price })
           .expect(201)
       ).body.id as string;
     menu = {
@@ -411,14 +409,11 @@ describe('Promo & harga (e2e)', () => {
         .send({ shopId, addressId, items: [{ menuItemId: menu.esteh, qty: 1 }] })
         .expect(404);
 
-      const otherShopMenu = await http()
-        .post('/api/v1/merchant/menu-categories')
-        .set('Authorization', other.token)
-        .send({ name: 'Lain' });
+      const otherCategoryId = await menuCategoryId(ctx, other.token);
       const foreignItem = await http()
         .post('/api/v1/merchant/menu-items')
         .set('Authorization', other.token)
-        .send({ categoryId: otherShopMenu.body.id, name: 'Menu lain', price: 10_000 })
+        .send({ categoryId: otherCategoryId, name: 'Menu lain', price: 10_000 })
         .expect(201);
       await http()
         .post('/api/v1/pricing/quote')

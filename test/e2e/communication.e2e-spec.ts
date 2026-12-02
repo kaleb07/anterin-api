@@ -7,15 +7,16 @@ import { ParcelsService } from '@/modules/parcels/parcels.service';
 import { registerAndVerify } from '../utils/auth-helpers';
 import { createTestApp } from '../utils/create-test-app';
 import {
-  type Ctx,
-  type RegisteredPartner,
-  SETUP_TIMEOUT_MS,
   activeCourier,
   activeMerchant,
   createAdmin,
+  type Ctx,
   fakeUpload,
+  menuCategoryId,
   offsetKm,
   randomBase,
+  type RegisteredPartner,
+  SETUP_TIMEOUT_MS,
 } from '../utils/partner-helpers';
 import { connectSocket, emitAck, listen, nextEvent } from '../utils/socket-helpers';
 import { balances, fundCustomer } from '../utils/wallet-helpers';
@@ -51,16 +52,13 @@ describe('Chat, ulasan, laporan & notifikasi (e2e)', () => {
     courier = await activeCourier(ctx, admin, { name: 'Andi Pratama' });
     shopId = (await http().get('/api/v1/merchant/shop').set('Authorization', merchant.token)).body
       .id;
-    const cat = await http()
-      .post('/api/v1/merchant/menu-categories')
-      .set('Authorization', merchant.token)
-      .send({ name: 'Menu' });
+    const categoryId = await menuCategoryId(ctx, merchant.token);
     const item = async (name: string, price: number) =>
       (
         await http()
           .post('/api/v1/merchant/menu-items')
           .set('Authorization', merchant.token)
-          .send({ categoryId: cat.body.id, name, price })
+          .send({ categoryId: categoryId, name, price })
           .expect(201)
       ).body.id as string;
     menu = {

@@ -76,7 +76,16 @@ export const ErrorCode = {
   /** 409 – pesanan berjalan warung sudah mencapai batas (maxActiveOrders); coba lagi nanti. */
   SHOP_BUSY: 'SHOP_BUSY',
   MENU_ITEM_UNAVAILABLE: 'MENU_ITEM_UNAVAILABLE',
-  MENU_CATEGORY_IN_USE: 'MENU_CATEGORY_IN_USE',
+  /** 400 – kategori menu (global) tidak ada / nonaktif saat dipilih untuk menu. details: [{ field, messages }] */
+  MENU_CATEGORY_INVALID: 'MENU_CATEGORY_INVALID',
+
+  // ── Kategori global dikelola admin ──
+  /** 409 – nama kategori (menu/warung) sudah dipakai (tanpa membedakan huruf besar/kecil). */
+  CATEGORY_NAME_TAKEN: 'CATEGORY_NAME_TAKEN',
+  /** 409 – slug kategori warung sudah dipakai. */
+  CATEGORY_SLUG_TAKEN: 'CATEGORY_SLUG_TAKEN',
+  /** 409 – kategori masih dipakai menu/warung; nonaktifkan saja. details: { itemCount } | { shopCount } */
+  CATEGORY_IN_USE: 'CATEGORY_IN_USE',
 
   // ── Promo & harga (Fase 4) ──
   /** 400 – data promo tidak valid. details: [{ field, messages }] */

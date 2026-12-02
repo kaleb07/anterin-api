@@ -12,24 +12,13 @@ import {
 } from 'class-validator';
 import { IsTrimmedString } from '@/common/validators';
 
-export class CreateMenuCategoryDto {
-  @ApiProperty({ example: 'Mie & bakso' })
-  @IsTrimmedString(1, 40)
-  name!: string;
-
-  @ApiPropertyOptional({ default: 0 })
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(999)
-  sortOrder?: number;
-}
-
-export class UpdateMenuCategoryDto extends PartialType(CreateMenuCategoryDto) {}
-
 /** Layar M05 – tambah/edit menu. Harga spesial diatur lewat Promo (Fase 4). */
 export class CreateMenuItemDto {
-  @ApiProperty()
+  @ApiProperty({
+    description:
+      'Id kategori menu GLOBAL (GET /merchant/menu-categories). Harus aktif; saat mengubah menu, ' +
+      'kategori yang sudah terpasang boleh dipertahankan walau nonaktif. 400 MENU_CATEGORY_INVALID.',
+  })
   @IsString()
   categoryId!: string;
 

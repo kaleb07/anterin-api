@@ -48,11 +48,12 @@ export class CatalogController {
 
   @Public()
   @Get('shop-categories')
-  @ApiOperation({ summary: 'Kategori warung (filter layar 02)' })
+  @ApiOperation({ summary: 'Kategori warung aktif (filter layar 02, pilihan profil warung)' })
   @ApiOkResponse({ type: [ShopCategoryResponse] })
   categories(): Promise<ShopCategoryResponse[]> {
     return this.prisma.shopCategory.findMany({
-      orderBy: { sortOrder: 'asc' },
+      where: { isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       select: { slug: true, name: true },
     });
   }

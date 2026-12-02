@@ -284,6 +284,44 @@ async function seedPartners(prisma: PrismaClient, now: Date): Promise<void> {
 
 // ───────────────────────────── Warung & menu ─────────────────────────────
 
+/**
+ * Kategori menu GLOBAL bawaan (sama dengan migrasi global_categories). Hanya dibuat bila nama belum
+ * ada (tanpa membedakan huruf besar/kecil) — perubahan admin (nama/urutan/nonaktif) tidak ditimpa.
+ */
+const MENU_CATEGORIES = [
+  { id: 'c0mnucat0makananutama0001', name: 'Makanan utama' },
+  { id: 'c0mnucat0nasi000000000002', name: 'Nasi' },
+  { id: 'c0mnucat0miebakso00000003', name: 'Mie & bakso' },
+  { id: 'c0mnucat0camilan000000004', name: 'Camilan' },
+  { id: 'c0mnucat0minuman000000005', name: 'Minuman' },
+  { id: 'c0mnucat0pakethemat000006', name: 'Paket hemat' },
+  { id: 'c0mnucat0lainnya000000007', name: 'Lainnya' },
+] as const;
+
+type MenuCategoryName = (typeof MENU_CATEGORIES)[number]['name'];
+
+/** Pastikan kategori bawaan ada; kembalikan peta nama → id (baris yang sudah ada dipakai apa adanya). */
+async function seedMenuCategories(prisma: PrismaClient): Promise<Map<string, string>> {
+  const ids = new Map<string, string>();
+  for (const c of MENU_CATEGORIES) {
+    const existing = await prisma.menuCategory.findFirst({
+      where: { name: { equals: c.name, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (existing) {
+      ids.set(c.name, existing.id);
+      continue;
+    }
+    const last = await prisma.menuCategory.aggregate({ _max: { sortOrder: true } });
+    const created = await prisma.menuCategory.create({
+      data: { id: c.id, name: c.name, sortOrder: (last._max.sortOrder ?? 0) + 1 },
+      select: { id: true },
+    });
+    ids.set(c.name, created.id);
+  }
+  return ids;
+}
+
 interface SeedShop {
   id: string;
   ownerId: string;
@@ -296,7 +334,7 @@ interface SeedShop {
   open: number;
   close: number;
   menu: {
-    category: string;
+    category: MenuCategoryName;
     items: { key: string; name: string; price: number; rec?: boolean }[];
   }[];
 }
@@ -315,7 +353,7 @@ const SHOPS: SeedShop[] = [
     close: 23 * 60,
     menu: [
       {
-        category: 'Bakmi',
+        category: 'Mie & bakso',
         items: [
           { key: 'bakmipangsit', name: 'Bakmi ayam pangsit', price: 22_000, rec: true },
           { key: 'bakmibakso', name: 'Bakmi ayam bakso', price: 24_000 },
@@ -347,11 +385,11 @@ const SHOPS: SeedShop[] = [
     close: 23 * 60,
     menu: [
       {
-        category: 'Kopi',
+        category: 'Minuman',
         items: [{ key: 'kopiaren', name: 'Es kopi susu aren', price: 16_000, rec: true }],
       },
       {
-        category: 'Roti',
+        category: 'Camilan',
         items: [{ key: 'rotibakar', name: 'Roti bakar cokelat', price: 16_000 }],
       },
     ],
@@ -386,6 +424,7 @@ const SHOPS: SeedShop[] = [
 const menuId = (key: string) => sid(`m${key}`);
 
 async function seedShops(prisma: PrismaClient): Promise<void> {
+  const menuCategoryIds = await seedMenuCategories(prisma);
   for (const s of SHOPS) {
     // Kolom geography tidak bisa ditulis lewat Prisma Client → raw SQL.
     await prisma.$executeRaw`
@@ -411,19 +450,15 @@ async function seedShops(prisma: PrismaClient): Promise<void> {
       });
     }
     let sort = 0;
-    for (const [ci, group] of s.menu.entries()) {
-      const category = await prisma.menuCategory.upsert({
-        where: { shopId_name: { shopId: s.id, name: group.category } },
-        create: { shopId: s.id, name: group.category, sortOrder: ci },
-        update: { sortOrder: ci },
-      });
+    for (const group of s.menu) {
+      const categoryId = menuCategoryIds.get(group.category)!;
       for (const item of group.items) {
         const data = {
           name: item.name,
           price: item.price,
           isRecommended: !!item.rec,
           sortOrder: sort++,
-          categoryId: category.id,
+          categoryId,
         };
         await prisma.menuItem.upsert({
           where: { id: menuId(item.key) },
