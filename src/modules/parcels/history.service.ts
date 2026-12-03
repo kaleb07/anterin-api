@@ -5,6 +5,7 @@ import { Prisma } from '@/infrastructure/prisma/generated/client';
 import { statusLabel as orderStatusLabel } from '@/modules/orders/order-presenter';
 import { ACTIVE_STATUSES } from '@/modules/orders/order-state-machine';
 import { OrdersQueryService } from '@/modules/orders/orders-query.service';
+import { REVIEW_WINDOW_MS } from '@/modules/reviews/reviews.service';
 import type { CustomerHistoryQueryDto, HistoryItemResponse } from './dto/parcel.dto';
 import { PARCEL_ACTIVE, PARCEL_SIZES } from './parcel-rules';
 import { ParcelsQueryService } from './parcels-query.service';
@@ -49,10 +50,28 @@ export class HistoryService {
     ]);
 
     const ids = (k: Row['kind']) => rows.filter((r) => r.kind === k).map((r) => r.id);
-    const [orders, parcels] = await Promise.all([
+    const [orders, parcels, shopReviews, courierRatings] = await Promise.all([
       this.orders.byIds(ids('FOOD')),
       this.parcels.byIds(ids('PARCEL')),
+      ids('FOOD').length
+        ? this.prisma.shopReview.findMany({
+            where: { orderId: { in: ids('FOOD') } },
+            select: { orderId: true, rating: true },
+          })
+        : [],
+      ids('PARCEL').length
+        ? this.prisma.courierRating.findMany({
+            where: { jobType: 'PARCEL', jobId: { in: ids('PARCEL') } },
+            select: { jobId: true, rating: true },
+          })
+        : [],
     ]);
+    const shopRating = new Map(shopReviews.map((r) => [r.orderId, r.rating]));
+    const parcelRating = new Map(courierRatings.map((r) => [r.jobId, r.rating]));
+    const now = Date.now();
+    // Sama dengan aturan ReviewsService: selesai & maksimal 7 hari setelah diterima.
+    const inWindow = (status: string, deliveredAt: Date | null) =>
+      status === 'DELIVERED' && !!deliveredAt && now - deliveredAt.getTime() <= REVIEW_WINDOW_MS;
     const byId = new Map<string, HistoryItemResponse>();
     for (const o of orders) {
       const itemCount = o.items.filter((i) => !i.removedAt).reduce((s, i) => s + i.qty, 0);
@@ -67,6 +86,8 @@ export class HistoryService {
         active: ACTIVE_STATUSES.includes(o.status),
         total: o.total,
         createdAt: o.createdAt,
+        rating: shopRating.get(o.id) ?? null,
+        canReview: !shopRating.has(o.id) && inWindow(o.status, o.deliveredAt),
       });
     }
     for (const p of parcels) {
@@ -81,6 +102,9 @@ export class HistoryService {
         active: PARCEL_ACTIVE.includes(p.status),
         total: p.total,
         createdAt: p.createdAt,
+        rating: parcelRating.get(p.id) ?? null,
+        canReview:
+          !parcelRating.has(p.id) && p.courierId !== null && inWindow(p.status, p.deliveredAt),
       });
     }
     return paginate(

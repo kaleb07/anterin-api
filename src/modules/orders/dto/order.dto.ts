@@ -315,6 +315,15 @@ export class OrderResponse extends OrderBase {
   @ApiProperty({ type: [OrderTimelineStep] }) timeline!: OrderTimelineStep[];
 }
 
+/** Ulasan pelanggan untuk pesanan ini (warung) — tampil di riwayat & detail pesanan merchant. */
+export class MerchantOrderReviewResponse {
+  @ApiProperty({ example: 5 }) rating!: number;
+  @ApiProperty({ type: [String], example: ['Enak', 'Porsi pas'] }) tags!: string[];
+  @ApiProperty({ nullable: true, type: String }) comment!: string | null;
+  @ApiProperty({ nullable: true, type: String }) reply!: string | null;
+  @ApiProperty() createdAt!: Date;
+}
+
 /** Warung (M01–M03, M16, M17). */
 export class MerchantOrderResponse extends OrderBase {
   @ApiProperty({ description: 'Aksi yang bisa dilakukan peran ini sekarang (tombol FE)' })
@@ -334,6 +343,12 @@ export class MerchantOrderResponse extends OrderBase {
   @ApiProperty({ nullable: true, type: Date }) cookingAt!: Date | null;
   @ApiProperty({ nullable: true, type: Date }) readyAt!: Date | null;
   @ApiProperty({ nullable: true, type: Date }) pickedUpAt!: Date | null;
+  @ApiProperty({
+    nullable: true,
+    type: MerchantOrderReviewResponse,
+    description: 'Ulasan pelanggan; null bila belum diulas',
+  })
+  review!: MerchantOrderReviewResponse | null;
 }
 
 /** Langkah timeline kurir (K02/K04/K13); `place` = warung / alamat singkat. */

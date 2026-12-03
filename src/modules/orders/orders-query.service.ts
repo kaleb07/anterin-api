@@ -239,10 +239,26 @@ export class OrdersQueryService implements OnModuleInit {
   }
 
   async toMerchant(rows: OrderWithItems[]): Promise<MerchantOrderResponse[]> {
-    const [couriers, customers] = await Promise.all([
+    const delivered = rows.filter((r) => r.status === 'DELIVERED').map((r) => r.id);
+    const [couriers, customers, reviews] = await Promise.all([
       this.couriers(rows),
       this.names(rows.map((r) => r.customerId)),
+      // Ulasan hanya ada untuk pesanan selesai.
+      delivered.length
+        ? this.prisma.shopReview.findMany({
+            where: { orderId: { in: delivered } },
+            select: {
+              orderId: true,
+              rating: true,
+              tags: true,
+              comment: true,
+              reply: true,
+              createdAt: true,
+            },
+          })
+        : [],
     ]);
+    const reviewOf = new Map(reviews.map(({ orderId, ...r }) => [orderId, r]));
     return rows.map((o) => {
       const base = baseResponse(o, 'MERCHANT');
       return {
@@ -262,6 +278,7 @@ export class OrdersQueryService implements OnModuleInit {
         cookingAt: o.cookingAt,
         readyAt: o.readyAt,
         pickedUpAt: o.pickedUpAt,
+        review: reviewOf.get(o.id) ?? null,
       };
     });
   }

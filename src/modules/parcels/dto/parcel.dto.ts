@@ -389,4 +389,15 @@ export class HistoryItemResponse {
   @ApiProperty({ description: 'Masih berjalan (tombol "Lacak")' }) active!: boolean;
   @ApiProperty() total!: number;
   @ApiProperty() createdAt!: Date;
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    description:
+      'Rating yang diberikan pelanggan: warung (makanan) / kurir (kirim barang); null bila belum',
+  })
+  rating!: number | null;
+  @ApiProperty({
+    description: 'Selesai ≤ 7 hari lalu & belum diulas → tampilkan badge "Ulas"',
+  })
+  canReview!: boolean;
 }
