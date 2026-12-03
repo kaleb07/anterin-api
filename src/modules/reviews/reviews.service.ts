@@ -43,6 +43,20 @@ export interface ShopReviewItem {
   createdAt: Date;
 }
 
+/** Rating kurir untuk kurir itu sendiri (K-ulasan): bintang + tag, tanpa komentar. */
+export interface CourierReviewItem {
+  id: string;
+  jobType: 'FOOD' | 'PARCEL';
+  jobId: string;
+  /** Kode pesanan/kiriman ("ANT-2381"); null bila datanya sudah tidak ada. */
+  code: string | null;
+  /** "Sinta R." — nama depan + inisial. */
+  customerName: string;
+  rating: number;
+  tags: string[];
+  createdAt: Date;
+}
+
 export interface ReviewSummary {
   average: number | null;
   count: number;
@@ -185,6 +199,75 @@ export class ReviewsService {
 
   async listForMerchant(ownerId: string, q: { page: number; limit: number; skip: number }) {
     return this.listForShop(await this.shops.getOwnedShopId(ownerId), q);
+  }
+
+  /**
+   * Ulasan untuk kurir yang sedang masuk (terbaru dulu) + ringkasan bintang + jumlah per tag.
+   * Hanya rating miliknya sendiri; pelanggan ditampilkan "Sinta R." seperti di detail riwayat.
+   */
+  async listForCourier(
+    courierId: string,
+    q: { page: number; limit: number; skip: number },
+  ): Promise<
+    Paginated<CourierReviewItem> & {
+      summary: ReviewSummary;
+      tags: { tag: string; count: number }[];
+    }
+  > {
+    const where = { courierId };
+    const [rows, total, groups, tagRows] = await Promise.all([
+      this.prisma.courierRating.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: q.skip,
+        take: q.limit,
+      }),
+      this.prisma.courierRating.count({ where }),
+      this.prisma.courierRating.groupBy({ by: ['rating'], where, _count: true }),
+      this.prisma.$queryRaw<{ tag: string; count: number }[]>`
+        SELECT tag, COUNT(*)::int AS count
+        FROM courier_ratings, unnest(tags) AS tag
+        WHERE courier_id = ${courierId}
+        GROUP BY tag`,
+    ]);
+    const ids = (type: 'FOOD' | 'PARCEL') =>
+      rows.filter((r) => r.jobType === type).map((r) => r.jobId);
+    const [orders, parcels, users] = await Promise.all([
+      this.prisma.order.findMany({
+        where: { id: { in: ids('FOOD') } },
+        select: { id: true, code: true },
+      }),
+      this.prisma.parcel.findMany({
+        where: { id: { in: ids('PARCEL') } },
+        select: { id: true, code: true },
+      }),
+      this.prisma.user.findMany({
+        where: { id: { in: [...new Set(rows.map((r) => r.customerId))] } },
+        select: { id: true, name: true },
+      }),
+    ]);
+    const codeOf = new Map([
+      ...orders.map((o) => [`FOOD:${o.id}`, o.code] as const),
+      ...parcels.map((p) => [`PARCEL:${p.id}`, p.code] as const),
+    ]);
+    const nameOf = new Map(users.map((u) => [u.id, u.name]));
+    const items: CourierReviewItem[] = rows.map((r) => ({
+      id: r.id,
+      jobType: r.jobType,
+      jobId: r.jobId,
+      code: codeOf.get(`${r.jobType}:${r.jobId}`) ?? null,
+      customerName: shortName(nameOf.get(r.customerId) ?? 'Pengguna'),
+      rating: r.rating,
+      tags: r.tags,
+      createdAt: r.createdAt,
+    }));
+    const tagCount = new Map(tagRows.map((t) => [t.tag, Number(t.count)]));
+    return {
+      ...paginate(items, total, q),
+      summary: summaryOf(groups),
+      // Semua tag baku selalu ada (0 bila belum pernah dipilih), urut sesuai daftar.
+      tags: COURIER_REVIEW_TAGS.map((tag) => ({ tag, count: tagCount.get(tag) ?? 0 })),
+    };
   }
 
   /** "Balas ulasan" (M09) — balasan bisa diubah. */

@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -23,6 +33,7 @@ import { PaginationQueryDto } from '@/common/dto/pagination.dto';
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { IsTrimmedString } from '@/common/validators';
+import { PartnerActiveGuard } from '@/modules/partners/access/partner-active.guard';
 import { COURIER_REVIEW_TAGS, ReviewsService, SHOP_REVIEW_TAGS } from './reviews.service';
 
 export class ShopRatingDto {
@@ -149,6 +160,22 @@ export class ReviewsController {
   @ApiOperation({ summary: 'Ulasan (M09)' })
   merchantReviews(@CurrentUser() u: AuthUser, @Query() q: PaginationQueryDto) {
     return this.reviews.listForMerchant(u.id, q);
+  }
+
+  @Get('courier/reviews')
+  @ApiBearerAuth('access-token')
+  @Roles('COURIER')
+  // Operasional mitra: 403 PARTNER_NOT_APPROVED sampai pendaftaran disetujui admin.
+  @UseGuards(PartnerActiveGuard)
+  @ApiOperation({
+    summary: 'Ulasan untuk kurir: rating & tag dari pelanggan + ringkasan bintang + jumlah per tag',
+    description:
+      'Terbaru dulu. items[]: jobType, jobId, code, customerName ("Sinta R."), rating, tags, createdAt. ' +
+      'summary: average (null bila belum ada), count, distribution (persen per bintang 5..1). ' +
+      'tags: semua tag baku kurir beserta jumlahnya (0 bila belum pernah dipilih).',
+  })
+  courierReviews(@CurrentUser() u: AuthUser, @Query() q: PaginationQueryDto) {
+    return this.reviews.listForCourier(u.id, q);
   }
 
   @Post('merchant/reviews/:id/reply')
