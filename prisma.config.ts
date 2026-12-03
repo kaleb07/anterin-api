@@ -11,7 +11,9 @@ export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
     path: 'prisma/migrations',
-    seed: 'tsx prisma/seed.ts',
+    // `node --import tsx` (bukan binari `tsx`) agar `npx prisma db seed` juga jalan tanpa pnpm:
+    // binari node_modules/.bin hanya ada di PATH saat lewat script pnpm.
+    seed: 'node --import tsx prisma/seed.ts',
   },
   datasource: {
     // CLI (migrate/seed/studio) HANYA lewat koneksi UNPOOLED Neon (DIRECT_URL): DDL tidak boleh

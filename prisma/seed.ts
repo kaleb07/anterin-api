@@ -300,14 +300,20 @@ const MENU_CATEGORIES = [
 
 type MenuCategoryName = (typeof MENU_CATEGORIES)[number]['name'];
 
-/** Pastikan kategori bawaan ada; kembalikan peta nama → id (baris yang sudah ada dipakai apa adanya). */
+/**
+ * Pastikan kategori bawaan ada; kembalikan peta nama bawaan → id. Baris yang sudah ada dipakai apa
+ * adanya: dicari menurut id tetap dulu (admin bisa mengganti nama kategori bawaan, mis. "Makanan
+ * utama" → "Makanan Berat"; id-nya tetap), lalu menurut nama.
+ */
 async function seedMenuCategories(prisma: PrismaClient): Promise<Map<string, string>> {
   const ids = new Map<string, string>();
   for (const c of MENU_CATEGORIES) {
-    const existing = await prisma.menuCategory.findFirst({
-      where: { name: { equals: c.name, mode: 'insensitive' } },
-      select: { id: true },
-    });
+    const existing =
+      (await prisma.menuCategory.findUnique({ where: { id: c.id }, select: { id: true } })) ??
+      (await prisma.menuCategory.findFirst({
+        where: { name: { equals: c.name, mode: 'insensitive' } },
+        select: { id: true },
+      }));
     if (existing) {
       ids.set(c.name, existing.id);
       continue;
