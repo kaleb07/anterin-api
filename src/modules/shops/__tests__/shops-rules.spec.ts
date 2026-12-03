@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { AppException } from '@/common/exceptions/app.exception';
-import { PURPOSE_RULES, purposeFolder } from '@/modules/uploads/upload-purposes';
+import { PURPOSE_RULES, purposeFolder, purposePublicId } from '@/modules/uploads/upload-purposes';
 import { likePattern } from '../shops.repository';
 import { ShopsService } from '../shops.service';
 
@@ -70,12 +72,28 @@ describe('upload purposes (task.md 0c)', () => {
     expect(PURPOSE_RULES.PARTNER_DOCUMENT.roles).not.toContain('CUSTOMER');
   });
 
-  it('folder per environment, akses, purpose, dan pemilik', () => {
-    expect(purposeFolder('antarin/dev', 'PARTNER_DOCUMENT', 'cu1')).toBe(
-      'antarin/dev/private/partner_document/cu1',
+  it('folder per environment, modul, dan purpose; public_id menambah pemilik', () => {
+    expect(purposeFolder('antarin/dev', 'PARTNER_DOCUMENT')).toBe(
+      'antarin/dev/partners/partner_document',
     );
-    expect(purposeFolder('antarin/prod', 'MENU_PHOTO', 'cu2')).toBe(
-      'antarin/prod/public/menu_photo/cu2',
+    expect(purposeFolder('antarin/prod', 'MENU_PHOTO')).toBe('antarin/prod/shops/menu_photo');
+    expect(purposeFolder('antarin/prod', 'CATEGORY_IMAGE')).toBe(
+      'antarin/prod/shops/category_image',
     );
+    expect(purposeFolder('antarin/prod', 'PICKUP_PROOF')).toBe(
+      'antarin/prod/courier-jobs/pickup_proof',
+    );
+    expect(purposeFolder('antarin/prod', 'TRANSFER_PROOF')).toBe(
+      'antarin/prod/withdrawals/transfer_proof',
+    );
+    expect(purposePublicId('antarin/dev', 'TOPUP_PROOF', 'cu1', 'tok')).toBe(
+      'antarin/dev/topups/topup_proof/cu1/tok',
+    );
+  });
+
+  it('setiap purpose punya modul = folder di src/modules', () => {
+    for (const rule of Object.values(PURPOSE_RULES)) {
+      expect(existsSync(join(__dirname, '..', '..', rule.module))).toBe(true);
+    }
   });
 });

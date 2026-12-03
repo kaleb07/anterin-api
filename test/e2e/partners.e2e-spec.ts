@@ -524,7 +524,11 @@ describe('Mitra: pendaftaran & verifikasi admin (e2e)', () => {
         type: 'authenticated',
         allowed_formats: 'jpg,jpeg,png,webp,pdf',
       });
-      expect(sig.body.publicId).toContain(`/private/partner_document/${m1.userId}/`);
+      // Folder Media Library per modul (asset_folder ikut ditandatangani); public_id + pemilik.
+      const folder = sig.body.folder as string;
+      expect(folder).toMatch(/^antarin\/[a-z]+\/partners\/partner_document$/);
+      expect(sig.body.params.asset_folder).toBe(folder);
+      expect(sig.body.publicId).toMatch(new RegExp(`^${folder}/${m1.userId}/[A-Za-z0-9_-]+$`));
       expect(JSON.stringify(sig.body)).not.toContain(process.env.CLOUDINARY_API_SECRET!);
 
       // Belum benar-benar diunggah

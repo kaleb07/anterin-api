@@ -21,7 +21,7 @@ import type { Prisma, UploadedAsset } from '@/infrastructure/prisma/generated/cl
 import type { UploadPurpose, UserRole } from '@/infrastructure/prisma/generated/enums';
 import { QueueName } from '@/infrastructure/queue/queue.constants';
 import { RateLimiterService } from '@/infrastructure/redis/rate-limiter.service';
-import { PURPOSE_RULES, purposeFolder } from './upload-purposes';
+import { PURPOSE_RULES, purposeFolder, purposePublicId } from './upload-purposes';
 import type { UploadSignatureResponse } from './uploads.dto';
 
 export interface AssetJob {
@@ -85,16 +85,19 @@ export class UploadsService implements OnModuleInit {
       );
     }
 
-    const folder = purposeFolder(this.cfg.rootFolder, purpose, owner.id);
-    const publicId = `${folder}/${randomToken(12)}`;
+    const folder = purposeFolder(this.cfg.rootFolder, purpose);
+    const publicId = purposePublicId(this.cfg.rootFolder, purpose, owner.id, randomToken(12));
     await this.prisma.uploadedAsset.create({
       data: { ownerId: owner.id, purpose, publicId, deliveryType: rule.delivery },
     });
 
     // Semua parameter ini ikut ditandatangani — FE tidak bisa mengubah tujuan/format.
+    // asset_folder: folder di Media Library (akun dynamic folder mode; public_id saja tidak
+    // menaruh aset ke folder).
     const params = {
       timestamp: Math.floor(Date.now() / 1000),
       public_id: publicId,
+      asset_folder: folder,
       type: rule.delivery,
       allowed_formats: rule.formats.join(','),
     };
