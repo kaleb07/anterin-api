@@ -231,6 +231,13 @@ export class TopupsService {
         : `Bukti transfer ${rupiah(topup.totalAmount)} diterima. Admin sedang mencocokkan.`,
       data: { topupId: id, code: topup.code },
     });
+    await this.notifications.notifyAdmins({
+      category: 'WALLET',
+      type: 'admin.topup_review',
+      title: resubmit ? 'Bukti top up dikirim ulang' : 'Top up perlu dicek',
+      body: `${topup.code} · ${rupiah(topup.totalAmount)} menunggu dicocokkan dengan mutasi.`,
+      data: { topupId: id, code: topup.code },
+    });
     return this.getMine(userId, id);
   }
 

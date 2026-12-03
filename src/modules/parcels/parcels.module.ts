@@ -2,6 +2,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { QueueName } from '@/infrastructure/queue/queue.constants';
 import { AddressesModule } from '@/modules/addresses/addresses.module';
+import { NotificationsModule } from '@/modules/notifications/notifications.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
 import { PartnersModule } from '@/modules/partners/partners.module';
 import { ServiceAreasModule } from '@/modules/service-areas/service-areas.module';
@@ -24,6 +25,7 @@ import { ParcelsService } from './parcels.service';
     TicketsModule,
     ServiceAreasModule,
     OrdersModule,
+    NotificationsModule,
   ],
   controllers: [CustomerParcelsController, CourierParcelsController],
   providers: [ParcelsService, ParcelsQueryService, HistoryService, ParcelsProcessor],

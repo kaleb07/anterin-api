@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { type Paginated, paginate } from '@/common/dto/pagination.dto';
 import type { EmailTemplateKey } from '@/infrastructure/mail/default-templates';
 import { MailService } from '@/infrastructure/mail/mail.service';
@@ -35,6 +35,8 @@ export interface NotificationResponse {
  */
 @Injectable()
 export class NotificationsService {
+  private readonly logger = new Logger(NotificationsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeService,
@@ -72,6 +74,23 @@ export class NotificationsService {
       }
     }
     return n;
+  }
+
+  /**
+   * Notifikasi ke semua admin aktif untuk antrean yang perlu ditindak (verifikasi mitra, top up,
+   * penarikan, tiket). Best-effort: kegagalan dicatat dan tidak menggagalkan aksi pemicunya.
+   * Tipe `admin.*` (lihat FE adminNotificationHref).
+   */
+  async notifyAdmins(input: NotifyInput): Promise<void> {
+    try {
+      const admins = await this.prisma.user.findMany({
+        where: { role: 'ADMIN', status: 'ACTIVE' },
+        select: { id: true },
+      });
+      await Promise.all(admins.map((a) => this.notify(a.id, input)));
+    } catch (err) {
+      this.logger.warn(`Gagal mengirim notifikasi admin ${input.type}: ${String(err)}`);
+    }
   }
 
   async list(

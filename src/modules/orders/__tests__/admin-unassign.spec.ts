@@ -106,6 +106,7 @@ function parcelSetup(status: string, count = 1) {
     {} as AppConfig,
     queue as unknown as Queue<{ parcelId: string }>,
     { emitAsync: emit } as unknown as EventEmitter2,
+    { notifyAdmins: jest.fn() } as unknown as NotificationsService,
   );
   return { svc, tx, emit, queue };
 }

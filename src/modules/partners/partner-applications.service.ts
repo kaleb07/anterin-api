@@ -2,6 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
 import { MailService } from '@/infrastructure/mail/mail.service';
+import { NotificationsService } from '@/modules/notifications/notifications.service';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type {
   ApplicationItem,
@@ -61,6 +62,7 @@ export class PartnerApplicationsService {
     private readonly workAreas: WorkAreasService,
     private readonly uploads: UploadsService,
     private readonly mail: MailService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -180,6 +182,7 @@ export class PartnerApplicationsService {
       data: { status: 'REVIEW', submittedAt: new Date() },
     });
     if (updated.count !== 1) throw this.notEditable();
+    await this.notifyAdminsSubmitted(app, false);
     return this.get(userId);
   }
 
@@ -201,7 +204,25 @@ export class PartnerApplicationsService {
       where: { id: app.id },
       data: { status: 'REVIEW' },
     });
+    await this.notifyAdminsSubmitted(app, true);
     return this.get(userId);
+  }
+
+  /**
+   * Admin: ada pendaftaran (baru/kiriman ulang) di antrean verifikasi. Best-effort seperti
+   * `notifyAdmins`: status sudah REVIEW, jadi gagal mengambil nama tidak boleh membuat 500 —
+   * notifikasi tetap dikirim tanpa nama.
+   */
+  private async notifyAdminsSubmitted(app: AppWithItems, resubmit: boolean): Promise<void> {
+    const user = await this.users.findById(app.userId).catch(() => null);
+    const who = [app.type === 'MERCHANT' ? 'Merchant' : 'Kurir', user?.name].filter(Boolean);
+    await this.notifications.notifyAdmins({
+      category: 'SYSTEM',
+      type: 'admin.verification_submitted',
+      title: resubmit ? 'Pendaftaran dikirim ulang' : 'Pendaftaran mitra baru',
+      body: `${who.join(' ')} menunggu verifikasi${resubmit ? ' setelah perbaikan' : ''}.`,
+      data: { applicationId: app.id, partnerType: app.type },
+    });
   }
 
   /** Kendaraan kurir untuk ditampilkan ke pelanggan/warung ("Honda Beat · D 4821 XY"). */

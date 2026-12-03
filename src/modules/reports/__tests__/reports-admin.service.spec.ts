@@ -100,7 +100,7 @@ function setup(
     tickets as unknown as TicketsService,
     {} as LedgerService,
     audit as unknown as AuditService,
-    { notify: jest.fn() } as unknown as NotificationsService,
+    { notify: jest.fn(), notifyAdmins: jest.fn() } as unknown as NotificationsService,
     orders as unknown as OrdersService,
     ordersQuery as unknown as OrdersQueryService,
     parcels as unknown as ParcelsService,

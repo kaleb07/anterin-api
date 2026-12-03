@@ -111,6 +111,13 @@ export class WithdrawalsService {
       );
       return created;
     });
+    await this.notifications.notifyAdmins({
+      category: 'WALLET',
+      type: 'admin.withdrawal_requested',
+      title: 'Penarikan saldo baru',
+      body: `${w.code} · ${rupiah(w.amount)} ke ${BANK_LABELS[w.bank]} menunggu diproses.`,
+      data: { withdrawalId: w.id, code: w.code },
+    });
     return this.toResponse(w);
   }
 

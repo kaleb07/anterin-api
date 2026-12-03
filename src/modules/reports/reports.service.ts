@@ -517,6 +517,13 @@ export class ReportsService {
         body: `${ticket.code} untuk ${job.code} sedang ditinjau admin (maks. 1×24 jam).`,
         data: { ticketId: ticket.id, code: ticket.code },
       });
+      await this.notifications.notifyAdmins({
+        category: 'SYSTEM',
+        type: 'admin.ticket_created',
+        title: 'Laporan baru',
+        body: `${ticket.code} · ${rule.label} untuk ${job.code}.`,
+        data: { ticketId: ticket.id, code: ticket.code },
+      });
       return ticket;
     } catch (err) {
       if (isPrismaKnownError(err) && err.code === 'P2002') throw this.notAllowed('OPEN_EXISTS');

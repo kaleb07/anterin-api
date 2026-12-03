@@ -31,6 +31,7 @@ import { LedgerService } from '@/modules/ledger/ledger.service';
 import { ServiceAreasService, areaError } from '@/modules/service-areas/service-areas.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { TicketsService } from '@/modules/tickets/tickets.service';
+import { NotificationsService } from '@/modules/notifications/notifications.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
 import { UsersService } from '@/modules/users/users.service';
 import type {
@@ -102,6 +103,7 @@ export class ParcelsService {
     @Inject(appConfig.KEY) private readonly app: AppConfig,
     @InjectQueue(QueueName.PARCELS) private readonly queue: Queue<{ parcelId: string }>,
     private readonly events: EventEmitter2,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ───────────── Quote & buat (05, 05e) ─────────────
@@ -452,7 +454,7 @@ export class ParcelsService {
             note: `PIN_LOCKED:${ticket.code}`,
           },
         });
-        return { locked: true as const, ticketCode: ticket.code };
+        return { locked: true as const, ticketCode: ticket.code, ticketId: ticket.id };
       }
       return { locked: false as const, remaining: PIN_MAX_ATTEMPTS - row.pin_attempts };
     });
@@ -461,7 +463,16 @@ export class ParcelsService {
       if (now.pinLockedAt) throw this.locked(await this.lockTicketCode(id));
       throw this.invalid(now.status);
     }
-    if (result.locked) throw this.locked(result.ticketCode);
+    if (result.locked) {
+      await this.notifications.notifyAdmins({
+        category: 'SYSTEM',
+        type: 'admin.ticket_created',
+        title: 'PIN serah terima terkunci',
+        body: `${result.ticketCode} · ${p.code} terkunci setelah PIN salah ${PIN_MAX_ATTEMPTS}×.`,
+        data: { ticketId: result.ticketId, code: result.ticketCode },
+      });
+      throw this.locked(result.ticketCode);
+    }
     throw new AppException(
       ErrorCode.PARCEL_PIN_INVALID,
       'PIN tidak cocok.',

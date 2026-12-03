@@ -184,7 +184,10 @@ function setup() {
   const users = {
     findById: jest.fn(() => Promise.resolve({ id: CUSTOMER, name: 'Sinta', email: 's@x.id' })),
   };
-  const notifications = { notify: jest.fn().mockResolvedValue({}) };
+  const notifications = {
+    notify: jest.fn().mockResolvedValue({}),
+    notifyAdmins: jest.fn().mockResolvedValue(undefined),
+  };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const mail = { enqueue: jest.fn().mockResolvedValue(undefined) };
   const queue = { add: jest.fn().mockResolvedValue({}) };
