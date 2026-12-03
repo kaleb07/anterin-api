@@ -23,12 +23,14 @@ import type { AuthUser } from '@/common/types/auth-user';
 import { BestSellersQueryDto, ListShopsQueryDto, ShopDetailQueryDto } from '../dto/shop.dto';
 import {
   BestSellersResponse,
+  MenuCategoryOptionResponse,
   ShopCategoryOptionResponse,
   ShopDetailResponse,
   ShopListResponse,
 } from '../dto/shop.response';
 import { BestSellersService } from '../best-sellers.service';
 import { FavoritesService } from '../favorites.service';
+import { MenusService } from '../menus.service';
 import { ShopsService } from '../shops.service';
 
 class FavoriteResponse {
@@ -42,6 +44,7 @@ export class CatalogController {
   constructor(
     private readonly shops: ShopsService,
     private readonly bestSellers: BestSellersService,
+    private readonly menus: MenusService,
   ) {}
 
   @Public()
@@ -50,6 +53,17 @@ export class CatalogController {
   @ApiOkResponse({ type: [ShopCategoryOptionResponse] })
   categories(): Promise<ShopCategoryOptionResponse[]> {
     return this.shops.categoryOptions();
+  }
+
+  @Public()
+  @Get('menu-categories')
+  @ApiOperation({
+    summary: 'Kategori menu global aktif (filter layar 02 "Kategori menu")',
+    description: 'Sama dengan pilihan merchant; urut sortOrder lalu nama, dengan imageUrl.',
+  })
+  @ApiOkResponse({ type: [MenuCategoryOptionResponse] })
+  menuCategories(): Promise<MenuCategoryOptionResponse[]> {
+    return this.menus.categoryOptions();
   }
 
   @Public()

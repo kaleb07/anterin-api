@@ -122,6 +122,17 @@ const toNumber = ({ value }: { value: unknown }) =>
   value === undefined || value === '' ? undefined : Number(value);
 const toBool = ({ value }: { value: unknown }) =>
   value === true || value === 'true' || value === '1';
+/** "a,b,c" atau ?x=a&x=b → ['a','b','c'] (kosong → undefined). */
+const toList = ({ value }: { value: unknown }) => {
+  if (value === undefined || value === '') return undefined;
+  const parts = (Array.isArray(value) ? value : [value])
+    .flatMap((v) => String(v).split(','))
+    .map((v) => v.trim())
+    .filter(Boolean);
+  return parts.length ? [...new Set(parts)] : undefined;
+};
+const CUID = /^c[a-z0-9]{20,32}$/;
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** Titik pelanggan + radius — dipakai bersama daftar warung (02) & "Pilihan terlaris" (01). */
 export class NearbyQueryDto {
@@ -156,7 +167,44 @@ export class ListShopsQueryDto extends NearbyQueryDto {
   @MaxLength(40)
   category?: string;
 
-  @ApiPropertyOptional({ enum: [3.5, 4, 4.5] })
+  @ApiPropertyOptional({
+    type: String,
+    example: 'mie-bakso,kopi',
+    description:
+      'Beberapa kategori warung (slug, pisahkan koma; maks 10). Warung yang masuk SALAH SATU kategori.',
+  })
+  @IsOptional()
+  @Transform(toList)
+  @IsArray()
+  @ArrayMaxSize(10)
+  @Matches(SLUG, { each: true, message: 'Slug kategori tidak valid.' })
+  categories?: string[];
+
+  @ApiPropertyOptional({
+    type: String,
+    description:
+      'Beberapa kategori menu global (id, pisahkan koma; maks 10). Warung yang punya menu di SALAH SATU kategori.',
+  })
+  @IsOptional()
+  @Transform(toList)
+  @IsArray()
+  @ArrayMaxSize(10)
+  @Matches(CUID, { each: true, message: 'Kategori menu tidak valid.' })
+  menuCategories?: string[];
+
+  @ApiPropertyOptional({
+    enum: [1, 2, 3, 4, 5],
+    description:
+      'Rentang bintang: 1 = rata-rata 1,0–1,99 · … · 4 = 4,0–4,99 · 5 = 5,0. Warung tanpa ulasan tidak ikut.',
+  })
+  @IsOptional()
+  @Transform(toNumber)
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  rating?: number;
+
+  @ApiPropertyOptional({ enum: [3.5, 4, 4.5], description: 'Rating minimum (lama)' })
   @IsOptional()
   @Transform(toNumber)
   @IsIn([3.5, 4, 4.5])

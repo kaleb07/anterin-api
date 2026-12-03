@@ -25,7 +25,13 @@ export interface NearbyFilter {
   lng: number;
   radiusM: number;
   categorySlug?: string;
+  /** Salah satu dari kategori warung ini (slug). */
+  categorySlugs?: string[];
+  /** Punya menu (belum dihapus) di salah satu kategori menu global ini. */
+  menuCategoryIds?: string[];
   minRating?: number;
+  /** Rentang bintang 1–5: rata-rata di [n, n+1) (5 = tepat 5,0). */
+  ratingBand?: number;
   q?: string;
   favoritesOf?: string;
   limit: number;
@@ -260,9 +266,32 @@ export class ShopsRepository {
         SELECT 1 FROM shop_categories_on_shops sc JOIN shop_categories c ON c.id = sc.category_id
         WHERE sc.shop_id = s.id AND c.slug = ${f.categorySlug})`);
     }
-    if (f.minRating !== undefined) {
+    if (f.categorySlugs?.length) {
+      conditions.push(Prisma.sql`EXISTS (
+        SELECT 1 FROM shop_categories_on_shops sc JOIN shop_categories c ON c.id = sc.category_id
+        WHERE sc.shop_id = s.id AND c.slug = ANY(${f.categorySlugs}::text[]))`);
+    }
+    if (f.menuCategoryIds?.length) {
+      conditions.push(Prisma.sql`EXISTS (
+        SELECT 1 FROM menu_items m
+        WHERE m.shop_id = s.id AND m.deleted_at IS NULL
+          AND m.category_id = ANY(${f.menuCategoryIds}::text[]))`);
+    }
+    if (f.ratingBand !== undefined) {
+      // rata-rata = rating_sum / rating_count; dibandingkan tanpa pembagian (bilangan bulat).
       conditions.push(
-        Prisma.sql`s.rating_count > 0 AND s.rating_sum >= ${f.minRating} * s.rating_count`,
+        f.ratingBand >= 5
+          ? Prisma.sql`s.rating_count > 0 AND s.rating_sum >= 5 * s.rating_count`
+          : Prisma.sql`s.rating_count > 0
+              AND s.rating_sum >= ${f.ratingBand}::int * s.rating_count
+              AND s.rating_sum < (${f.ratingBand}::int + 1) * s.rating_count`,
+      );
+    }
+    if (f.minRating !== undefined) {
+      // Cast wajib: parameter dikirim tanpa tipe, jadi tanpa ::numeric Postgres menebak integer
+      // (dari rating_count) dan 3.5 / 4.5 gagal di-parse → 500.
+      conditions.push(
+        Prisma.sql`s.rating_count > 0 AND s.rating_sum >= ${f.minRating}::numeric * s.rating_count`,
       );
     }
     if (f.q) {

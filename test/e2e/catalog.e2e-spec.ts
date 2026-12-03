@@ -110,6 +110,26 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
     expect(ours((await list({ q: '%%' })).items)).toEqual([]);
   });
 
+  it('filter minRating 3.5 / 4 / 4.5 (desimal tidak 500); warung tanpa rating tidak ikut', async () => {
+    const prisma = ctx.app.get(PrismaService);
+    const rate = (id: string, ratingSum: number, ratingCount: number) =>
+      prisma.shop.update({ where: { id }, data: { ratingSum, ratingCount } });
+    await rate(shopIds.near, 19, 5); // 3.8
+    await rate(shopIds.near2, 23, 5); // 4.6
+    try {
+      const ids = async (minRating: number) =>
+        ours((await list({ radiusKm: 5, minRating })).items).map((i) => i.id);
+      expect(await ids(3.5)).toEqual([shopIds.near, shopIds.near2]);
+      expect(await ids(4)).toEqual([shopIds.near2]);
+      expect(await ids(4.5)).toEqual([shopIds.near2]);
+      await rate(shopIds.near2, 0, 0);
+      expect(await ids(3.5)).toEqual([shopIds.near]);
+    } finally {
+      await rate(shopIds.near, 0, 0);
+      await rate(shopIds.near2, 0, 0);
+    }
+  });
+
   describe('menu merchant (M04/M05) & detail warung (03)', () => {
     let itemId: string;
     let soldOutId: string;
@@ -268,6 +288,9 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       expect(
         (options.body as { id: string; imageUrl: string | null }[]).find((c) => c.id === id),
       ).toMatchObject({ imageUrl: expect.stringContaining(first) });
+      // Publik (tanpa login, filter layar 02): isi sama dengan pilihan merchant.
+      const publicOptions = await http().get('/api/v1/menu-categories').expect(200);
+      expect(publicOptions.body).toEqual(options.body);
       const item = await http()
         .post('/api/v1/merchant/menu-items')
         .set('Authorization', t)
