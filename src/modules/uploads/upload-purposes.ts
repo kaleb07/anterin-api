@@ -21,9 +21,10 @@ export interface PurposeRule {
 export const PURPOSE_RULES: Record<UploadPurpose, PurposeRule> = {
   MENU_PHOTO: { module: 'shops', roles: [UserRole.MERCHANT], delivery: 'upload', formats: IMAGES },
   SHOP_BANNER: { module: 'shops', roles: [UserRole.MERCHANT], delivery: 'upload', formats: IMAGES },
+  /** Foto profil – semua peran, termasuk admin (halaman profil admin). */
   AVATAR: {
     module: 'users',
-    roles: [UserRole.CUSTOMER, UserRole.MERCHANT, UserRole.COURIER],
+    roles: [UserRole.CUSTOMER, UserRole.MERCHANT, UserRole.COURIER, UserRole.ADMIN],
     delivery: 'upload',
     formats: IMAGES,
   },

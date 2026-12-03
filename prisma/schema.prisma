@@ -46,16 +46,19 @@ model User {
   /// Diisi saat sandi berubah; token yang terbit sebelumnya tidak berlaku.
   passwordChangedAt DateTime?  @map("password_changed_at")
   deletedAt         DateTime?  @map("deleted_at")
+  /// Foto profil (purpose AVATAR, publik via CDN); null = inisial nama.
+  avatarAssetId     String?    @unique @map("avatar_asset_id")
   createdAt         DateTime   @default(now()) @map("created_at")
   updatedAt         DateTime   @updatedAt @map("updated_at")
 
+  avatar             UploadedAsset?         @relation("UserAvatar", fields: [avatarAssetId], references: [id], onDelete: SetNull)
   refreshTokens      RefreshToken[]
   otpCodes           OtpCode[]
   addresses          Address[]
   bankAccounts       BankAccount[]
   partnerApplication PartnerApplication?
   shop               Shop?
-  uploads            UploadedAsset[]
+  uploads            UploadedAsset[]        @relation("AssetOwner")
   favoriteShops      FavoriteShop[]
   workAreas          CourierWorkArea[]
   ledgerAccounts     LedgerAccount[]
@@ -286,7 +289,8 @@ model UploadedAsset {
   createdAt    DateTime      @default(now()) @map("created_at")
   attachedAt   DateTime?     @map("attached_at")
 
-  owner               User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner               User             @relation("AssetOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  userAvatar          User?            @relation("UserAvatar")
   applicationItem     ApplicationItem?
   shopBanner          Shop?            @relation("ShopBanner")
   menuItem            MenuItem?        @relation("MenuPhoto")

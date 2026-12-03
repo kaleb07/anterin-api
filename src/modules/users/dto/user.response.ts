@@ -19,8 +19,18 @@ export class UserResponse {
       'Merchant/kurir: status pendaftaran mitra untuk redirect FE (DRAFT → lengkapi data, REVIEW/NEEDS_FIX → status pendaftaran, ACTIVE → beranda). null untuk pelanggan/admin.',
   })
   applicationStatus!: ApplicationStatus | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Foto profil (CDN publik); null = tampilkan inisial nama',
+  })
+  avatarUrl!: string | null;
 
-  static from(u: User, applicationStatus: ApplicationStatus | null = null): UserResponse {
+  static from(
+    u: User,
+    applicationStatus: ApplicationStatus | null = null,
+    avatarUrl: string | null = null,
+  ): UserResponse {
     return {
       id: u.id,
       role: u.role,
@@ -31,6 +41,7 @@ export class UserResponse {
       emailVerified: u.emailVerifiedAt !== null,
       createdAt: u.createdAt,
       applicationStatus,
+      avatarUrl,
     };
   }
 }

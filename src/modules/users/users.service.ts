@@ -1,25 +1,44 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Prisma, User } from '@/infrastructure/prisma/generated/client';
+import { UploadsService } from '@/modules/uploads/uploads.service';
 import type { UpdateMeDto } from './dto/update-me.dto';
 import { UserResponse } from './dto/user.response';
 import { UsersRepository } from './users.repository';
+
+/** Lebar foto profil dari CDN (px) – cukup untuk avatar besar di halaman profil (2×). */
+const AVATAR_WIDTH = 256;
 
 @Injectable()
 export class UsersService {
   constructor(
     private readonly users: UsersRepository,
     private readonly prisma: PrismaService,
+    private readonly uploads: UploadsService,
   ) {}
 
-  /** Profil publik + status pendaftaran mitra (merchant/kurir) untuk redirect FE. */
+  /** Profil publik + foto profil + status pendaftaran mitra (merchant/kurir) untuk redirect FE. */
   async toResponse(user: User): Promise<UserResponse> {
-    if (user.role !== 'MERCHANT' && user.role !== 'COURIER') return UserResponse.from(user);
-    const app = await this.prisma.partnerApplication.findUnique({
-      where: { userId: user.id },
-      select: { status: true },
-    });
-    return UserResponse.from(user, app?.status ?? null);
+    const partner = user.role === 'MERCHANT' || user.role === 'COURIER';
+    const [app, avatar] = await Promise.all([
+      partner
+        ? this.prisma.partnerApplication.findUnique({
+            where: { userId: user.id },
+            select: { status: true },
+          })
+        : null,
+      user.avatarAssetId
+        ? this.prisma.uploadedAsset.findUnique({
+            where: { id: user.avatarAssetId },
+            select: { publicId: true, version: true, format: true },
+          })
+        : null,
+    ]);
+    return UserResponse.from(
+      user,
+      partner ? (app?.status ?? null) : null,
+      this.uploads.publicUrl(avatar, AVATAR_WIDTH),
+    );
   }
 
   // ── Akses data user untuk modul lain (auth, dsb.) — repository tidak diekspor. ──
@@ -58,20 +77,35 @@ export class UsersService {
   }
 
   /**
-   * Ubah nama/HP. Nama pemilik rekening mengikuti nama akun ("otomatis sama dengan nama akun"),
-   * jadi rekening ikut diperbarui dalam transaksi yang sama.
+   * Ubah nama/HP/foto profil. Nama pemilik rekening mengikuti nama akun ("otomatis sama dengan
+   * nama akun"), jadi rekening ikut diperbarui dalam transaksi yang sama. `avatarPublicId`:
+   * string = pasang/ganti (aset AVATAR milik user sendiri, diverifikasi ke Cloudinary), null =
+   * hapus; foto lama dilepas (dihapus dari Cloudinary lewat antrean) dalam transaksi yang sama.
    */
   async updateProfile(id: string, dto: UpdateMeDto): Promise<User> {
-    await this.getActive(id);
+    const current = await this.getActive(id);
+    const replaceAvatar = dto.avatarPublicId !== undefined;
+    const image = dto.avatarPublicId
+      ? await this.uploads.verify(id, 'AVATAR', dto.avatarPublicId)
+      : null;
     return this.prisma.$transaction(async (tx) => {
+      const attached = image
+        ? await this.uploads.markAttached(image.asset, image.resource, tx)
+        : null;
       const user = await this.users.update(
         id,
         {
           ...(dto.name !== undefined && { name: dto.name }),
           ...(dto.phone !== undefined && { phone: dto.phone }),
+          ...(replaceAvatar && {
+            avatar: attached ? { connect: { id: attached.id } } : { disconnect: true },
+          }),
         },
         tx,
       );
+      if (replaceAvatar && current.avatarAssetId && current.avatarAssetId !== attached?.id) {
+        await this.uploads.release(current.avatarAssetId, tx);
+      }
       if (dto.name !== undefined) {
         await tx.bankAccount.updateMany({ where: { userId: id }, data: { holderName: dto.name } });
       }

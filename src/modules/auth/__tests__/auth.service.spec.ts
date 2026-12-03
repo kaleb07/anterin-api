@@ -24,6 +24,7 @@ const baseUser: User = {
   emailVerifiedAt: new Date(),
   passwordChangedAt: null,
   deletedAt: null,
+  avatarAssetId: null,
   createdAt: new Date(),
   updatedAt: new Date(),
 };

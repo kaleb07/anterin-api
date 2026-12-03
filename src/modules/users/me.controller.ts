@@ -20,7 +20,12 @@ export class MeController {
   }
 
   @Patch()
-  @ApiOperation({ summary: 'Ubah nama / nomor HP (layar 12b). Email lewat /me/email-change.' })
+  @ApiOperation({
+    summary: 'Ubah nama / nomor HP / foto profil (layar 12b). Email lewat /me/email-change.',
+    description:
+      'Foto profil: minta signature POST /uploads/signature {purpose: AVATAR}, unggah ke Cloudinary, ' +
+      'lalu kirim avatarPublicId di sini (null = hapus). Semua peran, termasuk admin.',
+  })
   @ApiOkResponse({ type: UserResponse })
   async update(@CurrentUser() user: AuthUser, @Body() dto: UpdateMeDto): Promise<UserResponse> {
     return this.users.toResponse(await this.users.updateProfile(user.id, dto));
