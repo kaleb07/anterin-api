@@ -304,6 +304,8 @@ export class CourierParcelResponse extends ParcelBase {
   review!: CourierJobReviewResponse | null;
   @ApiProperty({ description: 'Sisa percobaan PIN' }) pinAttemptsLeft!: number;
   @ApiProperty() pinLocked!: boolean;
+  @ApiProperty({ nullable: true, type: String, description: 'Foto profil pengirim (kontak)' })
+  senderAvatarUrl!: string | null;
 }
 
 /** Posisi kurir untuk penerima (tanpa kecepatan, tanpa id kurir). */

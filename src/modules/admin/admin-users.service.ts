@@ -66,9 +66,12 @@ export class AdminUsersService {
       }),
       this.prisma.user.count({ where }),
     ]);
-    const balances = await this.balances(rows.map((r) => r.id));
+    const [balances, avatars] = await Promise.all([
+      this.balances(rows.map((r) => r.id)),
+      this.users.avatarUrls(rows.map((r) => r.id)),
+    ]);
     return paginate(
-      rows.map((u) => this.row(u, balances.get(u.id))),
+      rows.map((u) => this.row(u, balances.get(u.id), avatars.get(u.id))),
       total,
       q,
     );
@@ -97,9 +100,12 @@ export class AdminUsersService {
         : null,
       u.role === 'COURIER' ? this.partners.courierVehicles([id]) : null,
     ]);
-    const shopOrders = shop ? await this.prisma.order.count({ where: { shopId: shop.id } }) : 0;
+    const [shopOrders, avatars] = await Promise.all([
+      shop ? this.prisma.order.count({ where: { shopId: shop.id } }) : 0,
+      this.users.avatarUrls([id]),
+    ]);
     return {
-      ...this.row(u, balance),
+      ...this.row(u, balance, avatars.get(id)),
       phone: u.phone,
       emailVerifiedAt: u.emailVerifiedAt,
       lastActiveAt: lastSession?.createdAt ?? null,
@@ -211,10 +217,11 @@ export class AdminUsersService {
     return this.detail(id);
   }
 
-  private row(u: User, balance?: { available: number; held: number }) {
+  private row(u: User, balance?: { available: number; held: number }, avatarUrl?: string) {
     return {
       id: u.id,
       name: u.name,
+      avatarUrl: avatarUrl ?? null,
       email: u.email,
       role: u.role,
       status: u.status,

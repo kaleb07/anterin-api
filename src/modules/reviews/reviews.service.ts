@@ -33,6 +33,8 @@ export interface ShopReviewItem {
   id: string;
   /** "Sinta R." — nama depan + inisial. */
   customerName: string;
+  /** Foto profil pelanggan; null → inisial. */
+  customerAvatarUrl: string | null;
   /** Menu pertama pesanan ("Bakmi ayam pangsit"). */
   itemName: string | null;
   rating: number;
@@ -52,6 +54,8 @@ export interface CourierReviewItem {
   code: string | null;
   /** "Sinta R." — nama depan + inisial. */
   customerName: string;
+  /** Foto profil pelanggan; null → inisial. */
+  customerAvatarUrl: string | null;
   rating: number;
   tags: string[];
   createdAt: Date;
@@ -251,12 +255,14 @@ export class ReviewsService {
       ...parcels.map((p) => [`PARCEL:${p.id}`, p.code] as const),
     ]);
     const nameOf = new Map(users.map((u) => [u.id, u.name]));
+    const avatars = await this.users.avatarUrls(rows.map((r) => r.customerId));
     const items: CourierReviewItem[] = rows.map((r) => ({
       id: r.id,
       jobType: r.jobType,
       jobId: r.jobId,
       code: codeOf.get(`${r.jobType}:${r.jobId}`) ?? null,
       customerName: shortName(nameOf.get(r.customerId) ?? 'Pengguna'),
+      customerAvatarUrl: avatars.get(r.customerId) ?? null,
       rating: r.rating,
       tags: r.tags,
       createdAt: r.createdAt,
@@ -283,9 +289,10 @@ export class ReviewsService {
   }
 
   private async toItems(rows: ShopReview[]): Promise<ShopReviewItem[]> {
-    const [orders, users] = await Promise.all([
+    const [orders, users, avatars] = await Promise.all([
       this.orders.byIds(rows.map((r) => r.orderId)),
       Promise.all([...new Set(rows.map((r) => r.customerId))].map((id) => this.users.findById(id))),
+      this.users.avatarUrls(rows.map((r) => r.customerId)),
     ]);
     const itemOf = new Map(
       orders.map((o) => [o.id, o.items.find((i) => !i.removedAt)?.name ?? null]),
@@ -294,6 +301,7 @@ export class ReviewsService {
     return rows.map((r) => ({
       id: r.id,
       customerName: shortName(nameOf.get(r.customerId) ?? 'Pengguna'),
+      customerAvatarUrl: avatars.get(r.customerId) ?? null,
       itemName: itemOf.get(r.orderId) ?? null,
       rating: r.rating,
       tags: r.tags,

@@ -259,6 +259,8 @@ export class OrderCourierResponse {
   rating!: number | null;
   @ApiProperty({ nullable: true, type: String, description: 'Untuk tombol telepon' }) phone!:
     string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'Foto profil (null → inisial)' })
+  avatarUrl!: string | null;
 }
 
 export class OrderTimelineStep {
@@ -413,6 +415,8 @@ export class CourierOrderResponse extends OrderBase {
   @ApiProperty({ type: [CourierProofResponse] }) proofs!: CourierProofResponse[];
   @ApiProperty({ nullable: true, type: CourierJobReviewResponse })
   review!: CourierJobReviewResponse | null;
+  @ApiProperty({ nullable: true, type: String, description: 'Foto profil pelanggan (kontak)' })
+  customerAvatarUrl!: string | null;
 }
 
 export class MerchantOrdersOverview {

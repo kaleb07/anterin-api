@@ -3,6 +3,7 @@ import { ErrorCode } from '@/common/constants/error-codes';
 import { AppException } from '@/common/exceptions/app.exception';
 import { type Paginated, paginate } from '@/common/dto/pagination.dto';
 import { MailService } from '@/infrastructure/mail/mail.service';
+import { UsersService } from '@/modules/users/users.service';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { AuditService } from '@/modules/audit/audit.service';
 import { ShopsService } from '@/modules/shops/shops.service';
@@ -25,6 +26,7 @@ export class PartnerReviewService {
     private readonly shops: ShopsService,
     private readonly audit: AuditService,
     private readonly mail: MailService,
+    private readonly users: UsersService,
   ) {}
 
   async list(q: ListApplicationsQueryDto): Promise<Paginated<ApplicationListItemResponse>> {
@@ -39,7 +41,10 @@ export class PartnerReviewService {
       }),
       this.prisma.partnerApplication.count({ where }),
     ]);
-    const shopNames = await this.shops.namesByOwners(rows.map((r) => r.userId));
+    const [shopNames, avatars] = await Promise.all([
+      this.shops.namesByOwners(rows.map((r) => r.userId)),
+      this.users.avatarUrls(rows.map((r) => r.userId)),
+    ]);
     return paginate(
       rows.map((r) => {
         const total = allowedKinds(r.type).filter((k) => r.items.some((i) => i.kind === k)).length;
@@ -51,6 +56,7 @@ export class PartnerReviewService {
           displayName:
             r.type === 'MERCHANT' ? (shopNames.get(r.userId) ?? r.user.name) : r.user.name,
           ownerName: r.user.name,
+          avatarUrl: avatars.get(r.userId) ?? null,
           submittedAt: r.submittedAt,
           emailVerified: r.user.emailVerifiedAt !== null,
           reviewProgress: `${reviewed}/${total}`,
@@ -68,10 +74,19 @@ export class PartnerReviewService {
       include: { user: true },
     });
     if (!app) throw new NotFoundException();
-    const full = await this.applications.load(app.userId);
+    const [full, avatars] = await Promise.all([
+      this.applications.load(app.userId),
+      this.users.avatarUrls([app.userId]),
+    ]);
     return {
       ...(await this.applications.toResponse(full, { includeDocumentUrls: true })),
-      owner: { id: app.user.id, name: app.user.name, email: app.user.email, phone: app.user.phone },
+      owner: {
+        id: app.user.id,
+        name: app.user.name,
+        email: app.user.email,
+        phone: app.user.phone,
+        avatarUrl: avatars.get(app.userId) ?? null,
+      },
     };
   }
 

@@ -76,6 +76,7 @@ function setup(order: { courierId: string | null; status?: string }) {
   } as unknown as ShopsService;
   const users = {
     findById: jest.fn((id: string) => Promise.resolve({ id, name: 'Andi Pratama' })),
+    avatarUrls: jest.fn(() => Promise.resolve(new Map<string, string>())),
   } as unknown as UsersService;
   const svc = new ChatService(
     prisma,
@@ -107,13 +108,23 @@ describe('ChatService – kanal kurir ↔ warung', () => {
       customerId: MERCHANT,
       partnerId: COURIER,
     });
-    expect(res.counterpart).toEqual({ id: COURIER, name: 'Andi P.', role: 'COURIER' });
+    expect(res.counterpart).toEqual({
+      id: COURIER,
+      name: 'Andi P.',
+      role: 'COURIER',
+      avatarUrl: null,
+    });
   });
 
   it('kurir melihat lawan bicara = warung (nama warung)', async () => {
     const t = setup({ courierId: COURIER });
     const res = await t.svc.open(COURIER, 'FOOD', ORDER, 'COURIER_MERCHANT');
-    expect(res.counterpart).toEqual({ id: MERCHANT, name: 'Bakmi Jaya', role: 'MERCHANT' });
+    expect(res.counterpart).toEqual({
+      id: MERCHANT,
+      name: 'Bakmi Jaya',
+      role: 'MERCHANT',
+      avatarUrl: null,
+    });
   });
 
   it('pelanggan / kurir lain → 404', async () => {

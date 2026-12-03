@@ -306,7 +306,7 @@ export class OrdersQueryService implements OnModuleInit {
     const assetIds = rows
       .flatMap((r) => [r.pickupProofAssetId, r.deliveryProofAssetId])
       .filter((x): x is string => !!x);
-    const [pickups, assets, reviews] = await Promise.all([
+    const [pickups, assets, reviews, avatars] = await Promise.all([
       this.shops.pickupInfos(rows.map((r) => r.shopId)),
       assetIds.length
         ? this.prisma.uploadedAsset.findMany({ where: { id: { in: assetIds } } })
@@ -316,6 +316,7 @@ export class OrdersQueryService implements OnModuleInit {
         'FOOD',
         rows.map((r) => r.id),
       ),
+      this.users.avatarUrls(rows.map((r) => r.customerId)),
     ]);
     const assetOf = new Map(assets.map((a) => [a.id, a]));
     return rows.map((o) => {
@@ -329,6 +330,7 @@ export class OrdersQueryService implements OnModuleInit {
         deliveryFee: o.deliveryFee,
         courierCutPct: o.courierCutPct,
         courierEarning: CANCELLED_STATUSES.includes(o.status) ? 0 : o.courierEarning,
+        customerAvatarUrl: avatars.get(o.customerId) ?? null,
         readyAt: o.readyAt,
         arrivedAtPickupAt: o.courierArrivedPickupAt,
         pickedUpAt: o.pickedUpAt,
@@ -498,9 +500,10 @@ export class OrdersQueryService implements OnModuleInit {
   private async couriers(rows: Order[]): Promise<Map<string, OrderCourierResponse>> {
     const ids = [...new Set(rows.map((r) => r.courierId).filter((x): x is string => !!x))];
     if (!ids.length) return new Map();
-    const [vehicles, users] = await Promise.all([
+    const [vehicles, users, avatars] = await Promise.all([
       this.partners.courierVehicles(ids),
       Promise.all(ids.map((id) => this.users.findById(id))),
+      this.users.avatarUrls(ids),
     ]);
     return new Map(
       ids.map((id, i) => {
@@ -514,6 +517,7 @@ export class OrdersQueryService implements OnModuleInit {
             plate: v?.plate ?? '',
             rating: v?.rating ?? null,
             phone: users[i]?.phone ?? null,
+            avatarUrl: avatars.get(id) ?? null,
           },
         ];
       }),

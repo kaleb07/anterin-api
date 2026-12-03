@@ -47,7 +47,13 @@ export interface ChatThreadResponse {
   jobId: string;
   code: string;
   channel: ChatChannel;
-  counterpart: { id: string; name: string; role: 'CUSTOMER' | 'COURIER' | 'MERCHANT' };
+  counterpart: {
+    id: string;
+    name: string;
+    role: 'CUSTOMER' | 'COURIER' | 'MERCHANT';
+    /** Foto profil lawan bicara (pemilik warung untuk MERCHANT); null → inisial. */
+    avatarUrl: string | null;
+  };
   lastMessage: string | null;
   lastMessageAt: Date | null;
   unread: number;
@@ -365,10 +371,10 @@ export class ChatService {
         AND (r.last_read_at IS NULL OR m.created_at > r.last_read_at)
       GROUP BY m.thread_id`;
     const unreadBy = new Map(unread.map((u) => [u.thread_id, Number(u.n)]));
-    return Promise.all(
+    const rows = await Promise.all(
       threads.map(async (t) => {
         const iAmCustomer = t.customerId === userId;
-        let counterpart: ChatThreadResponse['counterpart'];
+        let counterpart: Omit<ChatThreadResponse['counterpart'], 'avatarUrl'>;
         if (t.channel === 'COURIER_MERCHANT') {
           if (iAmCustomer) {
             // Saya pemilik warung → lawan bicara kurir.
@@ -403,6 +409,11 @@ export class ChatService {
         };
       }),
     );
+    const avatars = await this.users.avatarUrls(rows.map((r) => r.counterpart.id));
+    return rows.map((r) => ({
+      ...r,
+      counterpart: { ...r.counterpart, avatarUrl: avatars.get(r.counterpart.id) ?? null },
+    }));
   }
 }
 

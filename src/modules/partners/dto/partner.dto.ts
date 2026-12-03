@@ -246,6 +246,8 @@ export class ApplicationListItemResponse {
   @ApiProperty({ enum: ApplicationStatus }) status!: ApplicationStatus;
   @ApiProperty({ example: 'Bakso Mas Joko' }) displayName!: string;
   @ApiProperty({ example: 'Joko Santoso' }) ownerName!: string;
+  @ApiProperty({ nullable: true, type: String, description: 'Foto profil pendaftar' })
+  avatarUrl!: string | null;
   @ApiProperty({ nullable: true, type: Date }) submittedAt!: Date | null;
   @ApiProperty() emailVerified!: boolean;
   @ApiProperty({ example: '0/4', description: 'Item dinilai / total' }) reviewProgress!: string;
@@ -256,6 +258,8 @@ export class OwnerResponse {
   @ApiProperty() name!: string;
   @ApiProperty() email!: string;
   @ApiProperty({ nullable: true, type: String }) phone!: string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'Foto profil' })
+  avatarUrl!: string | null;
 }
 
 export class AdminApplicationDetailResponse extends PartnerApplicationResponse {

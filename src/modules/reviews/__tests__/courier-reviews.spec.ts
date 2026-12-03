@@ -51,7 +51,7 @@ function setup() {
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
+    { avatarUrls: () => Promise.resolve(new Map([['u1', 'https://cdn/u1.jpg']])) } as never,
   );
   return { svc, prisma };
 }
@@ -73,11 +73,17 @@ describe('ReviewsService.listForCourier', () => {
       jobType: 'FOOD',
       code: 'ANT-2381',
       customerName: 'Sinta R.',
+      customerAvatarUrl: 'https://cdn/u1.jpg',
       rating: 5,
       tags: ['Ramah', 'Cepat'],
     });
     // Kiriman yang datanya sudah tidak ada → kode null, tetap tampil.
-    expect(r.items[1]).toMatchObject({ jobType: 'PARCEL', code: null, rating: 3 });
+    expect(r.items[1]).toMatchObject({
+      jobType: 'PARCEL',
+      code: null,
+      rating: 3,
+      customerAvatarUrl: null,
+    });
     expect(r.summary).toEqual({
       average: 4,
       count: 2,

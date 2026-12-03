@@ -8,6 +8,8 @@ import { UsersRepository } from './users.repository';
 
 /** Lebar foto profil dari CDN (px) – cukup untuk avatar besar di halaman profil (2×). */
 const AVATAR_WIDTH = 256;
+/** Lebar thumbnail foto profil untuk kartu & daftar (avatar 40–48px pada layar 2–3×). */
+const AVATAR_THUMB_WIDTH = 128;
 
 @Injectable()
 export class UsersService {
@@ -39,6 +41,25 @@ export class UsersService {
       partner ? (app?.status ?? null) : null,
       this.uploads.publicUrl(avatar, AVATAR_WIDTH),
     );
+  }
+
+  /**
+   * Foto profil (thumbnail CDN) per user untuk ditampilkan ke pihak lain: kurir, warung, pelanggan,
+   * admin. User tanpa foto atau akun dihapus tidak ada di map → FE memakai inisial nama.
+   */
+  async avatarUrls(ids: ReadonlyArray<string | null | undefined>): Promise<Map<string, string>> {
+    const unique = [...new Set(ids.filter((x): x is string => !!x))];
+    if (!unique.length) return new Map();
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: unique }, avatarAssetId: { not: null }, status: { not: 'DELETED' } },
+      select: { id: true, avatar: { select: { publicId: true, version: true, format: true } } },
+    });
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      const url = this.uploads.publicUrl(r.avatar, AVATAR_THUMB_WIDTH);
+      if (url) map.set(r.id, url);
+    }
+    return map;
   }
 
   // ── Akses data user untuk modul lain (auth, dsb.) — repository tidak diekspor. ──

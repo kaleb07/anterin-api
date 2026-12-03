@@ -193,11 +193,14 @@ export class ParcelsQueryService implements OnModuleInit {
   }
 
   async toCourier(rows: ParcelWithProof[]): Promise<CourierParcelResponse[]> {
-    const reviews = await courierReviews(
-      this.prisma,
-      'PARCEL',
-      rows.map((r) => r.id),
-    );
+    const [reviews, avatars] = await Promise.all([
+      courierReviews(
+        this.prisma,
+        'PARCEL',
+        rows.map((r) => r.id),
+      ),
+      this.users.avatarUrls(rows.map((r) => r.senderId)),
+    ]);
     return rows.map((p) => {
       const base = this.base(p, 'COURIER');
       return {
@@ -221,6 +224,7 @@ export class ParcelsQueryService implements OnModuleInit {
         review: reviews.get(p.id) ?? null,
         pinAttemptsLeft: PIN_MAX_ATTEMPTS - p.pinAttempts,
         pinLocked: p.pinLockedAt !== null,
+        senderAvatarUrl: avatars.get(p.senderId) ?? null,
       };
     });
   }
@@ -401,9 +405,10 @@ export class ParcelsQueryService implements OnModuleInit {
   private async couriers(rows: Parcel[]): Promise<Map<string, OrderCourierResponse>> {
     const ids = [...new Set(rows.map((r) => r.courierId).filter((x): x is string => !!x))];
     if (!ids.length) return new Map();
-    const [vehicles, users] = await Promise.all([
+    const [vehicles, users, avatars] = await Promise.all([
       this.partners.courierVehicles(ids),
       Promise.all(ids.map((id) => this.users.findById(id))),
+      this.users.avatarUrls(ids),
     ]);
     return new Map(
       ids.map((id, i) => [
@@ -415,6 +420,7 @@ export class ParcelsQueryService implements OnModuleInit {
           plate: vehicles.get(id)?.plate ?? '',
           rating: vehicles.get(id)?.rating ?? null,
           phone: users[i]?.phone ?? null,
+          avatarUrl: avatars.get(id) ?? null,
         },
       ]),
     );
