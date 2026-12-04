@@ -240,12 +240,21 @@ describe('Mitra: pendaftaran & verifikasi admin (e2e)', () => {
       .expect(409);
     await http().post('/api/v1/partners/me/application/resubmit').set(auth).expect(400);
 
+    // Sebelum diperbaiki: belum ada item yang ditandai "sudah diperbaiki"
+    expect(items.every((i) => !(i as { fixed?: boolean }).fixed)).toBe(true);
+
     const newPhoto = await fakeUpload(ctx, sign);
-    await http()
+    const fixedRes = await http()
       .put('/api/v1/partners/me/application/documents/SHOP_PHOTO')
       .set(auth)
       .send({ publicId: newPhoto })
       .expect(200);
+    // Hanya item yang diperbaiki yang fixed; item ACCEPTED / tidak ditandai tetap false
+    const fixedFlags = Object.fromEntries(
+      (fixedRes.body.items as { kind: string; fixed: boolean }[]).map((i) => [i.kind, i.fixed]),
+    );
+    expect(fixedFlags.SHOP_PHOTO).toBe(true);
+    expect(Object.entries(fixedFlags).filter(([, f]) => f)).toEqual([['SHOP_PHOTO', true]]);
     const resub = await http()
       .post('/api/v1/partners/me/application/resubmit')
       .set(auth)

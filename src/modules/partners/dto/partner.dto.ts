@@ -104,6 +104,11 @@ export class ApplicationItemResponse {
   @ApiProperty({ description: 'Boleh diubah sekarang (DRAFT, atau item ini NEEDS_FIX)' })
   editable!: boolean;
   @ApiProperty({
+    description:
+      'NEEDS_FIX: item yang ditandai admin sudah diperbaiki (diubah setelah ditinjau, menunggu kirim ulang)',
+  })
+  fixed!: boolean;
+  @ApiProperty({
     nullable: true,
     type: String,
     description: 'Untuk dokumen: URL privat berumur ≤10 menit (hanya pemilik/admin)',

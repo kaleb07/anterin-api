@@ -366,6 +366,7 @@ export class PartnerApplicationsService {
         required: rule.required.includes(kind),
         provided,
         editable: this.isEditable(app, kind),
+        fixed: this.isFixed(app, item),
         documentUrl:
           opts.includeDocumentUrls && item?.asset ? this.uploads.privateUrl(item.asset) : null,
       };
@@ -479,6 +480,18 @@ export class PartnerApplicationsService {
         update: { status: 'PENDING', reason: null, reviewedAt: null },
       });
     }
+  }
+
+  /**
+   * Item yang ditandai NEEDS_FIX lalu diperbaiki: kembali PENDING tanpa `reviewedAt` dan diubah
+   * setelah pendaftaran ditinjau. Item yang tidak diputuskan admin tidak tersentuh setelahnya.
+   */
+  private isFixed(
+    app: Pick<AppWithItems, 'status' | 'reviewedAt'>,
+    item: { status: string; reviewedAt: Date | null; updatedAt: Date } | undefined,
+  ): boolean {
+    if (app.status !== 'NEEDS_FIX' || !app.reviewedAt || !item) return false;
+    return item.status === 'PENDING' && !item.reviewedAt && item.updatedAt > app.reviewedAt;
   }
 
   private notEditable(): AppException {
