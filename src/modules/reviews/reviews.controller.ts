@@ -46,7 +46,7 @@ export class ShopRatingDto {
   @ApiPropertyOptional({
     enum: SHOP_REVIEW_TAGS,
     isArray: true,
-    description: '"Apa yang kamu suka?"',
+    description: 'Tag sesuai bintang: 4–5 "Apa yang kamu suka?", 1–3 "Apa yang perlu diperbaiki?"',
   })
   @IsOptional()
   @IsArray()
@@ -68,13 +68,22 @@ export class CourierRatingDto {
   @Max(5)
   rating!: number;
 
-  @ApiPropertyOptional({ enum: COURIER_REVIEW_TAGS, isArray: true })
+  @ApiPropertyOptional({
+    enum: COURIER_REVIEW_TAGS,
+    isArray: true,
+    description: 'Tag sesuai bintang: 4–5 hal yang disukai, 1–3 hal yang perlu diperbaiki',
+  })
   @IsOptional()
   @IsArray()
   @ArrayUnique()
   @ArrayMaxSize(COURIER_REVIEW_TAGS.length)
   @IsIn(COURIER_REVIEW_TAGS, { each: true })
   tags: string[] = [];
+
+  @ApiPropertyOptional({ maxLength: 200, example: 'Kurirnya ramah dan cepat sampai.' })
+  @IsOptional()
+  @IsTrimmedString(1, 200)
+  comment?: string;
 }
 
 export class OrderReviewDto {

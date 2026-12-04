@@ -1,3 +1,4 @@
+import { COURIER_REVIEW_TAGS } from '../review-tags';
 import { ReviewsService } from '../reviews.service';
 
 function setup() {
@@ -13,6 +14,7 @@ function setup() {
           customerId: 'u1',
           rating: 5,
           tags: ['Ramah', 'Cepat'],
+          comment: 'Kurirnya ramah.',
           createdAt: at,
         },
         {
@@ -23,6 +25,7 @@ function setup() {
           customerId: 'u2',
           rating: 3,
           tags: [],
+          comment: null,
           createdAt: at,
         },
       ]),
@@ -76,6 +79,7 @@ describe('ReviewsService.listForCourier', () => {
       customerAvatarUrl: 'https://cdn/u1.jpg',
       rating: 5,
       tags: ['Ramah', 'Cepat'],
+      comment: 'Kurirnya ramah.',
     });
     // Kiriman yang datanya sudah tidak ada → kode null, tetap tampil.
     expect(r.items[1]).toMatchObject({
@@ -89,7 +93,9 @@ describe('ReviewsService.listForCourier', () => {
       count: 2,
       distribution: { '5': 50, '4': 0, '3': 50, '2': 0, '1': 0 },
     });
-    expect(r.tags).toEqual([
+    // Semua tag baku (bintang 5 → 1), tag positif lebih dulu.
+    expect(r.tags).toHaveLength(COURIER_REVIEW_TAGS.length);
+    expect(r.tags.slice(0, 4)).toEqual([
       { tag: 'Ramah', count: 1 },
       { tag: 'Cepat', count: 1 },
       { tag: 'Hati-hati', count: 0 },

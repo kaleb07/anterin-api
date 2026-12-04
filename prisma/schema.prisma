@@ -1508,6 +1508,8 @@ model CourierRating {
   customerId String          @map("customer_id")
   rating     Int
   tags       String[]        @default([])
+  /// Ulasan teks pelanggan untuk kurir (opsional, maks 200 karakter; hanya tim Antarin & kurir).
+  comment    String?
   createdAt  DateTime        @default(now()) @map("created_at")
 
   @@unique([jobType, jobId])

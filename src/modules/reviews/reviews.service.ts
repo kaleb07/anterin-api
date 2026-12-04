@@ -14,14 +14,14 @@ import { UsersService } from '@/modules/users/users.service';
 
 /** Ulasan bisa diberikan sampai 7 hari setelah pesanan selesai. */
 export const REVIEW_WINDOW_MS = 7 * 86_400_000;
-export const SHOP_REVIEW_TAGS = [
-  'Enak',
-  'Porsi pas',
-  'Kemasan rapi',
-  'Sesuai catatan',
-  'Harga sepadan',
-] as const;
-export const COURIER_REVIEW_TAGS = ['Ramah', 'Cepat', 'Hati-hati', 'Tepat titik antar'] as const;
+import {
+  COURIER_REVIEW_TAGS,
+  COURIER_TAGS_BY_RATING,
+  SHOP_TAGS_BY_RATING,
+  invalidTags,
+} from './review-tags';
+
+export { COURIER_REVIEW_TAGS, SHOP_REVIEW_TAGS } from './review-tags';
 
 export interface RatingInput {
   rating: number;
@@ -45,7 +45,7 @@ export interface ShopReviewItem {
   createdAt: Date;
 }
 
-/** Rating kurir untuk kurir itu sendiri (K-ulasan): bintang + tag, tanpa komentar. */
+/** Rating kurir untuk kurir itu sendiri (K-ulasan): bintang + tag + ulasan teks (opsional). */
 export interface CourierReviewItem {
   id: string;
   jobType: 'FOOD' | 'PARCEL';
@@ -58,6 +58,7 @@ export interface CourierReviewItem {
   customerAvatarUrl: string | null;
   rating: number;
   tags: string[];
+  comment: string | null;
   createdAt: Date;
 }
 
@@ -93,6 +94,8 @@ export class ReviewsService {
     if (!o || o.customerId !== customerId) throw new NotFoundException();
     this.assertReviewable(o.status, o.deliveredAt, now);
     if (input.courier && !o.courierId) throw this.notAllowed('NO_COURIER');
+    this.assertTags('shop', input.shop);
+    if (input.courier) this.assertTags('courier', input.courier);
     try {
       return await this.prisma.$transaction(async (tx) => {
         const review = await tx.shopReview.create({
@@ -115,6 +118,7 @@ export class ReviewsService {
               customerId,
               rating: input.courier.rating,
               tags: input.courier.tags,
+              comment: input.courier.comment ?? null,
             },
           });
           await this.partners.addCourierRating(o.courierId, input.courier.rating, tx);
@@ -137,6 +141,7 @@ export class ReviewsService {
     const p = (await this.parcels.byIds([parcelId]))[0];
     if (!p || p.senderId !== senderId) throw new NotFoundException();
     this.assertReviewable(p.status, p.deliveredAt, now);
+    this.assertTags('courier', courier);
     try {
       await this.prisma.$transaction(async (tx) => {
         await tx.courierRating.create({
@@ -147,6 +152,7 @@ export class ReviewsService {
             customerId: senderId,
             rating: courier.rating,
             tags: courier.tags,
+            comment: courier.comment ?? null,
           },
         });
         await this.partners.addCourierRating(p.courierId!, courier.rating, tx);
@@ -177,7 +183,9 @@ export class ReviewsService {
       shop: shop
         ? { rating: shop.rating, tags: shop.tags, comment: shop.comment, reply: shop.reply }
         : null,
-      courier: courier ? { rating: courier.rating, tags: courier.tags } : null,
+      courier: courier
+        ? { rating: courier.rating, tags: courier.tags, comment: courier.comment }
+        : null,
     };
   }
 
@@ -265,13 +273,14 @@ export class ReviewsService {
       customerAvatarUrl: avatars.get(r.customerId) ?? null,
       rating: r.rating,
       tags: r.tags,
+      comment: r.comment,
       createdAt: r.createdAt,
     }));
     const tagCount = new Map(tagRows.map((t) => [t.tag, Number(t.count)]));
     return {
       ...paginate(items, total, q),
       summary: summaryOf(groups),
-      // Semua tag baku selalu ada (0 bila belum pernah dipilih), urut sesuai daftar.
+      // Semua tag baku (bintang 5 → 1) selalu ada (0 bila belum pernah dipilih), urut sesuai daftar.
       tags: COURIER_REVIEW_TAGS.map((tag) => ({ tag, count: tagCount.get(tag) ?? 0 })),
     };
   }
@@ -310,6 +319,24 @@ export class ReviewsService {
       repliedAt: r.repliedAt,
       createdAt: r.createdAt,
     }));
+  }
+
+  /** Tag harus milik bintang yang dipilih (4–5: hal yang disukai · 1–3: yang perlu diperbaiki). */
+  private assertTags(target: 'shop' | 'courier', input: RatingInput): void {
+    const byRating = target === 'shop' ? SHOP_TAGS_BY_RATING : COURIER_TAGS_BY_RATING;
+    const bad = invalidTags(byRating, input.rating, input.tags);
+    if (!bad.length) return;
+    throw new AppException(
+      ErrorCode.VALIDATION_ERROR,
+      'Tag ulasan tidak sesuai dengan bintang yang dipilih.',
+      HttpStatus.BAD_REQUEST,
+      [
+        {
+          field: `${target}.tags`,
+          messages: [`Tidak cocok untuk bintang ${input.rating}: ${bad.join(', ')}.`],
+        },
+      ],
+    );
   }
 
   private assertReviewable(status: string, deliveredAt: Date | null, now: Date): void {
