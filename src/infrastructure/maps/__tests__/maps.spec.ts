@@ -79,10 +79,43 @@ describe('GoogleRoutesClient', () => {
       durationSec: 120,
       polyline: null,
     });
+    // Tanpa rute untuk motor maupun mobil → null.
+    respond({});
     respond({});
     expect(await client.computeRoute(A, B)).toBeNull();
     respond({ error: {} }, 403);
     await expect(client.computeRoute(A, B)).rejects.toThrow('Routes API 403');
+  });
+
+  it('motor tanpa rute → coba mode mobil (DRIVE)', async () => {
+    respond({});
+    respond({
+      routes: [{ distanceMeters: 1_200, duration: '200s', polyline: { encodedPolyline: 'car' } }],
+    });
+    expect(await client.computeRoute(A, B)).toMatchObject({ polyline: 'car' });
+    const modes = fetchSpy.mock.calls.map(
+      ([, init]) =>
+        (JSON.parse((init as RequestInit).body as string) as { travelMode: string }).travelMode,
+    );
+    expect(modes).toEqual(['TWO_WHEELER', 'DRIVE']);
+  });
+
+  it('400 untuk motor → coba mobil; 403 (izin/kunci) → langsung gagal dengan alasan Google', async () => {
+    respond({ error: { status: 'INVALID_ARGUMENT', message: 'mode tidak didukung' } }, 400);
+    respond({
+      routes: [{ distanceMeters: 800, duration: '90s', polyline: { encodedPolyline: 'p' } }],
+    });
+    expect(await client.computeRoute(A, B)).toMatchObject({ polyline: 'p' });
+
+    fetchSpy.mockClear();
+    respond(
+      { error: { status: 'PERMISSION_DENIED', message: 'IP address is not authorized' } },
+      403,
+    );
+    await expect(client.computeRoute(A, B)).rejects.toThrow(
+      'Routes API 403 PERMISSION_DENIED: IP address is not authorized',
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -103,9 +136,9 @@ describe('MapsService', () => {
 
   it('entri cache lama tanpa polyline → polyline null', async () => {
     const redis = new FakeRedis();
-    const routes: RoutesClient = { computeRoute: jest.fn() };
+    const routes: RoutesClient = { computeRoute: jest.fn().mockResolvedValue(leg) };
     const maps = new MapsService(redis as unknown as Redis, routes, logger);
-    await maps.route(A, B); // mengisi key cache
+    await maps.route(A, B); // mengisi key cache (hasil Google)
     const key = [...redis.data.keys()][0];
     redis.data.set(
       key,
@@ -134,5 +167,17 @@ describe('MapsService', () => {
     const est = await failing.route(A, B);
     expect(est).toMatchObject({ source: 'ESTIMATE', polyline: null });
     expect(est.distanceMeters).toBeGreaterThan(0);
+  });
+
+  it('estimasi tidak di-cache: setelah kunci diperbaiki, permintaan berikutnya memakai Google', async () => {
+    const redis = new FakeRedis();
+    const computeRoute = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('Routes API 403 PERMISSION_DENIED'))
+      .mockResolvedValueOnce(leg);
+    const maps = new MapsService(redis as unknown as Redis, { computeRoute }, logger);
+    expect(await maps.route(A, B)).toMatchObject({ source: 'ESTIMATE' });
+    expect(redis.data.size).toBe(0);
+    expect(await maps.route(A, B)).toMatchObject({ source: 'ROUTES_API', polyline: 'abc' });
   });
 });

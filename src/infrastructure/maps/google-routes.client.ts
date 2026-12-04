@@ -29,16 +29,55 @@ const TIMEOUT_MS = 8_000;
 export const ROUTES_FIELD_MASK =
   'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline';
 
+/** Mode coba berurutan: motor (kurir) → mobil bila motor ditolak / tanpa rute untuk pasangan titik. */
+const TRAVEL_MODES = ['TWO_WHEELER', 'DRIVE'] as const;
+
+/** Error Routes API beserta alasan dari Google (mis. PERMISSION_DENIED: IP tidak diizinkan). */
+export class RoutesApiError extends Error {
+  constructor(
+    readonly httpStatus: number,
+    readonly googleStatus: string | null,
+    readonly detail: string | null,
+  ) {
+    super(
+      `Routes API ${httpStatus}${googleStatus ? ` ${googleStatus}` : ''}${detail ? `: ${detail}` : ''}`,
+    );
+  }
+}
+
 /**
- * Routes API, mode TWO_WHEELER (kurir motor; didukung di Indonesia). Tanpa routingPreference
- * (TRAFFIC_UNAWARE), polylineQuality/polylineEncoding bawaan (OVERVIEW, ENCODED_POLYLINE).
- * Server key dibatasi IP + Routes/Geocoding.
+ * Routes API, mode TWO_WHEELER (kurir motor; didukung di Indonesia) dengan cadangan DRIVE.
+ * Tanpa routingPreference (TRAFFIC_UNAWARE), polylineQuality/polylineEncoding bawaan (OVERVIEW,
+ * ENCODED_POLYLINE). Server key: batasi ke Routes/Geocoding API (pembatasan IP tidak cocok untuk host
+ * dengan IP keluar dinamis seperti Render).
  */
 @Injectable()
 export class GoogleRoutesClient implements RoutesClient {
   constructor(@Inject(mapsConfig.KEY) private readonly cfg: MapsConfig) {}
 
   async computeRoute(origin: LatLng, destination: LatLng): Promise<RouteLeg | null> {
+    let lastError: RoutesApiError | null = null;
+    for (const travelMode of TRAVEL_MODES) {
+      try {
+        const leg = await this.request(origin, destination, travelMode);
+        if (leg) return leg;
+      } catch (err) {
+        // Kunci/izin bermasalah (401/403) tidak akan beres dengan mode lain → langsung lempar.
+        if (err instanceof RoutesApiError && (err.httpStatus === 401 || err.httpStatus === 403))
+          throw err;
+        lastError = err instanceof RoutesApiError ? err : lastError;
+        if (!(err instanceof RoutesApiError)) throw err;
+      }
+    }
+    if (lastError) throw lastError;
+    return null;
+  }
+
+  private async request(
+    origin: LatLng,
+    destination: LatLng,
+    travelMode: (typeof TRAVEL_MODES)[number],
+  ): Promise<RouteLeg | null> {
     const point = (p: LatLng) => ({ location: { latLng: { latitude: p.lat, longitude: p.lng } } });
     const res = await fetch(URL, {
       method: 'POST',
@@ -50,13 +89,22 @@ export class GoogleRoutesClient implements RoutesClient {
       body: JSON.stringify({
         origin: point(origin),
         destination: point(destination),
-        travelMode: 'TWO_WHEELER',
+        travelMode,
         languageCode: 'id-ID',
         units: 'METRIC',
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`Routes API ${res.status}`);
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as {
+        error?: { status?: string; message?: string };
+      } | null;
+      throw new RoutesApiError(
+        res.status,
+        err?.error?.status ?? null,
+        err?.error?.message?.slice(0, 300) ?? null,
+      );
+    }
     const body = (await res.json()) as {
       routes?: {
         distanceMeters?: number;

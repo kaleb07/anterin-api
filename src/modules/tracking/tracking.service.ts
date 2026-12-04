@@ -285,7 +285,8 @@ export class TrackingService {
       polyline: route.polyline,
       from: fix ? 'COURIER' : 'PICKUP',
       target,
-      source: route.polyline ? route.source : 'NONE',
+      // ESTIMATE = backend memakai estimasi (server key / Routes API bermasalah) → FE garis lurus.
+      source: route.source,
     };
   }
 

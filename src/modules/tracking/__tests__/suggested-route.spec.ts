@@ -112,7 +112,7 @@ describe('TrackingService.suggestedRoute – saran rute peta lacak', () => {
     }
   });
 
-  it('tanpa server key (estimasi tanpa geometri) → polyline null, source NONE', async () => {
+  it('backend memakai estimasi (kunci/izin Routes bermasalah) → polyline null, source ESTIMATE', async () => {
     const t = setup({ job: { status: 'SEARCHING_COURIER' } });
     t.maps.route.mockResolvedValueOnce({
       distanceMeters: 3_000,
@@ -122,7 +122,7 @@ describe('TrackingService.suggestedRoute – saran rute peta lacak', () => {
     });
     await expect(t.svc.suggestedRoute(USER, 'PARCEL', 'p1')).resolves.toMatchObject({
       polyline: null,
-      source: 'NONE',
+      source: 'ESTIMATE',
     });
   });
 });

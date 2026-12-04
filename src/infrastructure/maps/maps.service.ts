@@ -20,6 +20,7 @@ const AVG_SPEED_KMH = 22;
  * Jarak, durasi & geometri (encoded polyline) rute motor. Hemat kuota Google: cache Redis 60 dtk
  * per pasangan titik yang dibulatkan ±50 m (polyline ikut di-cache). Tanpa API key (dev/test) atau
  * saat API gagal → estimasi garis lurus tanpa geometri (`polyline: null`), ditandai ESTIMATE.
+ * Estimasi tidak di-cache: begitu kunci/izin diperbaiki, permintaan berikutnya langsung memakai Google.
  */
 @Injectable()
 export class MapsService {
@@ -42,12 +43,15 @@ export class MapsService {
 
     try {
       const leg = await this.routes.computeRoute(origin, destination);
-      const result: RouteResult = leg
-        ? { ...leg, source: 'ROUTES_API' }
-        : this.estimate(origin, destination);
+      if (!leg) {
+        this.logger.warn('Routes API tidak menemukan rute, memakai estimasi');
+        return this.estimate(origin, destination);
+      }
+      const result: RouteResult = { ...leg, source: 'ROUTES_API' };
       await this.redis.set(key, JSON.stringify(result), 'EX', CACHE_TTL_SEC);
       return result;
     } catch (err) {
+      // Pesan memuat alasan Google (mis. "Routes API 403 PERMISSION_DENIED: ...") untuk log Render.
       this.logger.warn({ err: (err as Error).message }, 'Routes API gagal, memakai estimasi');
       return this.estimate(origin, destination);
     }
