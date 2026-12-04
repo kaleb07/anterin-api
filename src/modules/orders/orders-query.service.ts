@@ -41,6 +41,15 @@ import type { ActorRef } from './orders.service';
 
 type OrderWithItems = Order & { items: OrderItem[] };
 
+/** Titik jemput/antar + target berikutnya satu job (saran rute peta lacak). */
+export interface RouteJobPoints {
+  status: string;
+  courierId: string | null;
+  target: 'PICKUP' | 'DROP';
+  pickup: { lat: number; lng: number };
+  drop: { lat: number; lng: number };
+}
+
 /** Pekerjaan aktif kurir untuk tracking (siaran lokasi, ETA, jejak). */
 export interface CourierJob {
   type: 'FOOD' | 'PARCEL';
@@ -438,6 +447,22 @@ export class OrdersQueryService implements OnModuleInit {
         drop: { lat: o.deliveryLat, lng: o.deliveryLng },
       })),
     );
+  }
+
+  /** Titik saran rute (peta lacak): warung → alamat antar, target sesuai status. */
+  async routePoints(id: string): Promise<RouteJobPoints | null> {
+    const o = await this.prisma.order.findUnique({
+      where: { id },
+      select: { status: true, courierId: true, shopId: true, deliveryLat: true, deliveryLng: true },
+    });
+    if (!o) return null;
+    return {
+      status: o.status,
+      courierId: o.courierId,
+      target: o.status === 'PICKED_UP' ? 'DROP' : 'PICKUP',
+      pickup: (await this.shops.pickupInfo(o.shopId)).location,
+      drop: { lat: o.deliveryLat, lng: o.deliveryLng },
+    };
   }
 
   /** Siapa boleh berlangganan room tracking pesanan: pelanggan, warung, kurir yang ditugaskan. */

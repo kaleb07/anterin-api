@@ -10,6 +10,7 @@ import { CourierAvailabilityService } from './courier-availability.service';
 import { CourierPresenceService } from './courier-presence.service';
 import { CourierStatusController } from './courier-status.controller';
 import { PublicTrackingController } from './public-tracking.controller';
+import { TrackingRouteController } from './tracking-route.controller';
 import { TrackingGateway } from './tracking.gateway';
 import { TrackingProcessor } from './tracking.processor';
 import { TrackingService } from './tracking.service';
@@ -23,7 +24,7 @@ import { TrackingService } from './tracking.service';
     OrdersModule,
     ParcelsModule,
   ],
-  controllers: [CourierStatusController, PublicTrackingController],
+  controllers: [CourierStatusController, PublicTrackingController, TrackingRouteController],
   providers: [
     CourierPresenceService,
     CourierAvailabilityService,

@@ -11,7 +11,7 @@ import type {
   OrderEtaResponse,
 } from '@/modules/orders/dto/order.dto';
 import { ETA_WINDOW_MINUTES, shortName } from '@/modules/orders/order-presenter';
-import type { CourierJob } from '@/modules/orders/orders-query.service';
+import type { RouteJobPoints, CourierJob } from '@/modules/orders/orders-query.service';
 import { PartnerApplicationsService } from '@/modules/partners/partner-applications.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
 import { AccountDeletionRegistry } from '@/modules/users/account-deletion.registry';
@@ -335,6 +335,29 @@ export class ParcelsQueryService implements OnModuleInit {
       pickup: { lat: p.pickupLat, lng: p.pickupLng },
       drop: { lat: p.dropLat, lng: p.dropLng },
     }));
+  }
+
+  /** Titik saran rute (peta lacak): titik jemput → tujuan, target sesuai status. */
+  async routePoints(id: string): Promise<RouteJobPoints | null> {
+    const p = await this.prisma.parcel.findUnique({
+      where: { id },
+      select: {
+        status: true,
+        courierId: true,
+        pickupLat: true,
+        pickupLng: true,
+        dropLat: true,
+        dropLng: true,
+      },
+    });
+    if (!p) return null;
+    return {
+      status: p.status,
+      courierId: p.courierId,
+      target: p.status === 'ASSIGNED' ? 'PICKUP' : 'DROP',
+      pickup: { lat: p.pickupLat, lng: p.pickupLng },
+      drop: { lat: p.dropLat, lng: p.dropLng },
+    };
   }
 
   async canWatch(user: { id: string }, id: string): Promise<boolean> {

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import type { Redis } from 'ioredis';
 import {
@@ -84,6 +84,14 @@ export interface CourierLocationSnapshot {
   ts: number;
   /** true = heartbeat (30 dtk) sudah habis; ini posisi terakhir yang diterima (≤5 menit). */
   stale: boolean;
+}
+
+/** Saran rute peta lacak (lihat `TrackingService.suggestedRoute`). */
+export interface SuggestedRoute {
+  polyline: string | null;
+  from: 'COURIER' | 'PICKUP';
+  target: 'PICKUP' | 'DROP';
+  source: 'ROUTES_API' | 'ESTIMATE' | 'NONE';
 }
 
 export interface TrackingSnapshot {
@@ -237,6 +245,47 @@ export class TrackingService {
             }
           : null,
       eta,
+    };
+  }
+
+  /**
+   * Saran rute jalan untuk peta lacak (pelanggan, warung, kurir yang ditugaskan). Prioritas:
+   * polyline ETA terakhir (kurir → target) → rute kurir → target dari posisi terakhir → rute
+   * jemput → antar (belum ada kurir / lokasi). Server key + cache 60 dtk (MapsService); tanpa key
+   * → `polyline: null` (FE memakai garis lurus). Tidak ada saran untuk job yang sudah selesai/batal.
+   */
+  async suggestedRoute(
+    user: { id: string; role: string },
+    type: JobType,
+    id: string,
+  ): Promise<SuggestedRoute> {
+    if (!(await this.canWatch(user, type, id))) throw new NotFoundException();
+    const job =
+      type === 'FOOD' ? await this.orders.routePoints(id) : await this.parcels.routePoints(id);
+    if (!job) throw new NotFoundException();
+    const none: SuggestedRoute = { polyline: null, from: 'PICKUP', target: 'DROP', source: 'NONE' };
+    if (job.status === 'DELIVERED' || isCancelledStatus(type, job.status)) return none;
+
+    const active = !!job.courierId && isCourierActive(type, job.status);
+    if (active) {
+      const eta = await this.lastEta(type, id);
+      if (eta?.polyline && eta.target === job.target)
+        return {
+          polyline: eta.polyline,
+          from: 'COURIER',
+          target: eta.target,
+          source: 'ROUTES_API',
+        };
+    }
+    const fix = active ? await this.presence.latest(job.courierId!) : null;
+    const origin = fix ? { lat: fix.lat, lng: fix.lng } : job.pickup;
+    const target = fix ? job.target : 'DROP';
+    const route = await this.maps.route(origin, target === 'PICKUP' ? job.pickup : job.drop);
+    return {
+      polyline: route.polyline,
+      from: fix ? 'COURIER' : 'PICKUP',
+      target,
+      source: route.polyline ? route.source : 'NONE',
     };
   }
 
