@@ -132,7 +132,7 @@ describe('ShopOperationsService', () => {
       await t.svc.pause('owner1', { minutes: 30 }, now);
       expect(t.shopUpdate).toHaveBeenCalledWith({
         where: { id: 'shop1' },
-        data: { opStatus: 'BREAK', breakUntil: wib('2026-11-23T12:30') },
+        data: { opStatus: 'BREAK', breakUntil: wib('2026-11-23T12:30'), manualOpenAt: null },
       });
       expect(t.add).toHaveBeenCalledWith(
         'break-end',

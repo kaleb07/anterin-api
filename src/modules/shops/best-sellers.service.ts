@@ -84,7 +84,11 @@ export class BestSellersService {
             distanceKm: roundKm(r.distance_m),
             rating: shopRating(Number(r.shop_rating_sum), Number(r.shop_rating_count)),
             isOpen: this.shops.stateOf(
-              { isActive: r.shop_is_active, opStatus: r.shop_op_status },
+              {
+                isActive: r.shop_is_active,
+                opStatus: r.shop_op_status,
+                manualOpenAt: r.shop_manual_open_at,
+              },
               hours.filter((h) => h.shopId === r.shop_id),
               ops.get(r.shop_id),
               now,

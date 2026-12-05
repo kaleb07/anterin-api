@@ -119,7 +119,7 @@ export class ShopOperationsService {
     const until = pauseUntil(dto, hours, ops.get(shopId)?.holidays ?? [], now);
     await this.prisma.shop.update({
       where: { id: shopId },
-      data: { opStatus: 'BREAK', breakUntil: until },
+      data: { opStatus: 'BREAK', breakUntil: until, manualOpenAt: null },
     });
     await this.scheduleReopen(shopId, until);
     return this.shops.getMerchantShop(ownerId);

@@ -33,6 +33,11 @@ export class OpenStateResponse {
   })
   closesAt!: Date | null;
   @ApiProperty({
+    description:
+      'Buka karena merchant membuka manual di luar jam operasional (sampai ditutup manual)',
+  })
+  manual!: boolean;
+  @ApiProperty({
     nullable: true,
     type: Date,
     description:

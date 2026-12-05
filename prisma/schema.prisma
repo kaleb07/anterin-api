@@ -458,6 +458,9 @@ model Shop {
   /// Tampil di aplikasi pelanggan hanya setelah disetujui admin.
   isActive           Boolean                              @default(false) @map("is_active")
   opStatus           ShopOperationalStatus                @default(OPEN) @map("op_status")
+  /// Merchant menekan "Buka" di luar jam operasional: buka manual sejak saat ini sampai ditutup
+  /// manual, atau sampai jam buka terjadwal berikutnya (lalu jadwal biasa berlaku). null = tidak ada.
+  manualOpenAt       DateTime?                            @map("manual_open_at")
   bannerAssetId      String?                              @unique @map("banner_asset_id")
   /// Diisi modul rating (Fase 9). Rata-rata = ratingSum / ratingCount.
   ratingSum          Int                                  @default(0) @map("rating_sum")

@@ -2,6 +2,7 @@ import {
   type Holiday,
   computeOpenState,
   formatHHmm,
+  isManualOpen,
   isOnBreak,
   nextOpening,
   parseHHmm,
@@ -132,11 +133,68 @@ describe('opening-hours', () => {
         reason: 'OUTSIDE_HOURS',
         closesAt: null,
         nextOpenAt: wib('2026-11-24T08:00'),
+        manual: false,
       });
     });
 
     it('tanpa jadwal → NO_SCHEDULE', () => {
       expect(computeOpenState(active, [], new Date()).reason).toBe('NO_SCHEDULE');
+    });
+  });
+
+  describe('buka manual di luar jam (manualOpenAt)', () => {
+    const manual = (since: string | null, opStatus: 'OPEN' | 'CLOSED' | 'BREAK' = 'OPEN') => ({
+      isActive: true,
+      opStatus,
+      breakUntil: null,
+      manualOpenAt: since ? wib(since) : null,
+    });
+
+    it('dibuka 22:10 setelah tutup 21:00 → buka (manual) tanpa jam tutup', () => {
+      expect(
+        computeOpenState(manual('2026-11-23T22:10'), weekdays, wib('2026-11-23T23:30')),
+      ).toEqual({ isOpen: true, reason: null, closesAt: null, nextOpenAt: null, manual: true });
+    });
+
+    it('tetap buka lewat tengah malam sampai jam buka berikutnya', () => {
+      expect(
+        computeOpenState(manual('2026-11-23T22:10'), weekdays, wib('2026-11-24T03:00')).isOpen,
+      ).toBe(true);
+    });
+
+    it('jam buka berikutnya tiba → jadwal biasa berlaku (buka terjadwal, bukan manual)', () => {
+      expect(
+        computeOpenState(manual('2026-11-23T22:10'), weekdays, wib('2026-11-24T09:00')),
+      ).toMatchObject({ isOpen: true, manual: false, closesAt: wib('2026-11-24T21:00') });
+    });
+
+    it('lewat jam tutup hari berikutnya → tutup sesuai jadwal (buka manual sudah berakhir)', () => {
+      expect(
+        computeOpenState(manual('2026-11-23T22:10'), weekdays, wib('2026-11-24T22:00')),
+      ).toMatchObject({ isOpen: false, reason: 'OUTSIDE_HOURS', manual: false });
+    });
+
+    it('ditutup manual → tutup walau manualOpenAt masih terisi', () => {
+      expect(
+        computeOpenState(manual('2026-11-23T22:10', 'CLOSED'), weekdays, wib('2026-11-23T23:00'))
+          .reason,
+      ).toBe('MANUAL_CLOSED');
+    });
+
+    it('tanpa jadwal + buka manual → buka', () => {
+      expect(computeOpenState(manual('2026-11-23T22:10'), [], wib('2026-11-23T23:00')).isOpen).toBe(
+        true,
+      );
+    });
+
+    it('isManualOpen: belum dimulai / status bukan OPEN → false', () => {
+      expect(isManualOpen(manual('2026-11-23T22:10'), weekdays, wib('2026-11-23T22:00'))).toBe(
+        false,
+      );
+      expect(
+        isManualOpen(manual('2026-11-23T22:10', 'BREAK'), weekdays, wib('2026-11-23T23:00')),
+      ).toBe(false);
+      expect(isManualOpen(manual(null), weekdays, wib('2026-11-23T23:00'))).toBe(false);
     });
   });
 
@@ -155,6 +213,7 @@ describe('opening-hours', () => {
         reason: 'BREAK',
         closesAt: null,
         nextOpenAt: wib('2026-11-23T13:00'),
+        manual: false,
       });
     });
 
@@ -194,6 +253,7 @@ describe('opening-hours', () => {
           reason: 'HOLIDAY',
           closesAt: null,
           nextOpenAt: wib('2026-11-24T08:00'),
+          manual: false,
         });
       },
     );

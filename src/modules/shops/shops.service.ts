@@ -407,7 +407,7 @@ export class ShopsService {
   async reopenExpiredBreaks(now: Date = new Date(), shopId?: string): Promise<number> {
     const r = await this.prisma.shop.updateMany({
       where: { opStatus: 'BREAK', breakUntil: { lte: now }, ...(shopId && { id: shopId }) },
-      data: { opStatus: 'OPEN', breakUntil: null },
+      data: { opStatus: 'OPEN', breakUntil: null, manualOpenAt: null },
     });
     return r.count;
   }
@@ -436,9 +436,29 @@ export class ShopsService {
 
   async setStatus(ownerId: string, opStatus: ShopOperationalStatus): Promise<MerchantShopResponse> {
     const shopId = await this.getOwnedShopId(ownerId);
+    // "Buka" di luar jam operasional → buka manual sampai ditutup / jam buka berikutnya.
+    const manualOpenAt = opStatus === 'OPEN' ? await this.manualOpenStart(shopId) : null;
     // Tombol manual selalu menghapus akhir "tutup sementara" (BREAK manual = tanpa buka otomatis).
-    await this.prisma.shop.update({ where: { id: shopId }, data: { opStatus, breakUntil: null } });
+    await this.prisma.shop.update({
+      where: { id: shopId },
+      data: { opStatus, breakUntil: null, manualOpenAt },
+    });
     return this.getMerchantShop(ownerId);
+  }
+
+  /** Waktu mulai buka manual bila saat ini di luar jadwal buka (tutup/libur/tanpa jadwal); null bila jadwal sedang buka. */
+  private async manualOpenStart(shopId: string, now: Date = new Date()): Promise<Date | null> {
+    const [hours, ops] = await Promise.all([
+      this.repo.hoursFor([shopId]),
+      this.repo.operationalFor([shopId], now),
+    ]);
+    const scheduled = computeOpenState(
+      { isActive: true, opStatus: 'OPEN', breakUntil: null, manualOpenAt: null },
+      hours.filter((h) => h.shopId === shopId),
+      now,
+      ops.get(shopId)?.holidays ?? [],
+    );
+    return scheduled.isOpen ? null : now;
   }
 
   async setBanner(ownerId: string, publicId: string): Promise<MerchantShopResponse> {
@@ -701,7 +721,7 @@ export class ShopsService {
       ),
       logoUrl: ctx.logos.get(r.id) ?? null,
       openState: this.stateOf(
-        { isActive: r.is_active, opStatus: r.op_status },
+        { isActive: r.is_active, opStatus: r.op_status, manualOpenAt: r.manual_open_at },
         ctx.hours.filter((h) => h.shopId === r.id),
         ctx.ops.get(r.id),
         ctx.now,

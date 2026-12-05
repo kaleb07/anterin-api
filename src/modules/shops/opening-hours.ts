@@ -45,6 +45,8 @@ export interface OpenState {
   closesAt: Date | null;
   /** Bila tutup karena jadwal/libur/istirahat berbatas waktu: kapan buka lagi (layar 03b "buka 08.00"). */
   nextOpenAt: Date | null;
+  /** Buka karena merchant membuka manual di luar jam operasional (bukan karena jadwal). */
+  manual: boolean;
 }
 
 export interface ShopOpenInput {
@@ -52,6 +54,8 @@ export interface ShopOpenInput {
   opStatus: 'OPEN' | 'CLOSED' | 'BREAK';
   /** Akhir "tutup sementara"; null/undefined = istirahat manual (tanpa buka otomatis). */
   breakUntil?: Date | null;
+  /** Buka manual di luar jam sejak waktu ini (lihat `isManualOpen`). */
+  manualOpenAt?: Date | null;
 }
 
 interface Span {
@@ -162,7 +166,15 @@ export function computeOpenState(
     reason,
     closesAt: null,
     nextOpenAt,
+    manual: false,
   });
+  const manualOpen: OpenState = {
+    isOpen: true,
+    reason: null,
+    closesAt: null,
+    nextOpenAt: null,
+    manual: true,
+  };
   if (!shop.isActive) return closed('INACTIVE');
   if (shop.opStatus === 'CLOSED') return closed('MANUAL_CLOSED');
   if (isOnBreak(shop, at)) {
@@ -174,15 +186,36 @@ export function computeOpenState(
       scheduleStatus(hours, until, holidays).open ? until : nextOpening(hours, until, holidays),
     );
   }
-  if (hours.length === 0) return closed('NO_SCHEDULE');
+  if (hours.length === 0)
+    return isManualOpen(shop, hours, at, holidays) ? manualOpen : closed('NO_SCHEDULE');
 
   const s = scheduleStatus(hours, at, holidays);
-  if (s.open) return { isOpen: true, reason: null, closesAt: s.closesAt, nextOpenAt: null };
+  if (s.open) {
+    return { isOpen: true, reason: null, closesAt: s.closesAt, nextOpenAt: null, manual: false };
+  }
+  if (isManualOpen(shop, hours, at, holidays)) return manualOpen;
   const today = holidays.find((h) => h.date === wib(at).date);
   // Libur seharian, atau jadwal biasa sebenarnya buka (dipotong libur / tutup lebih awal).
   const holiday =
     (today !== undefined && today.closeMinute === null) || scheduleStatus(hours, at).open;
   return closed(holiday ? 'HOLIDAY' : 'OUTSIDE_HOURS', nextOpening(hours, at, holidays));
+}
+
+/**
+ * Buka manual di luar jam: status OPEN dan `manualOpenAt` terisi. Berlaku sampai merchant menutup
+ * (opStatus berubah → `manualOpenAt` dikosongkan) atau sampai jam buka terjadwal berikutnya sejak
+ * dibuka — setelah itu jadwal biasa yang berlaku (termasuk tutup normal di jam tutup).
+ */
+export function isManualOpen(
+  shop: ShopOpenInput,
+  hours: DayHours[],
+  at: Date,
+  holidays: Holiday[] = [],
+): boolean {
+  const since = shop.manualOpenAt;
+  if (shop.opStatus !== 'OPEN' || !since || since.getTime() > at.getTime()) return false;
+  const end = nextOpening(hours, since, holidays);
+  return end === null || at.getTime() < end.getTime();
 }
 
 /** "08:00" ↔ 480 */

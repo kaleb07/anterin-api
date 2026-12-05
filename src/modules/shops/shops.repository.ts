@@ -12,6 +12,7 @@ export interface NearbyRow {
   id: string;
   name: string;
   op_status: 'OPEN' | 'CLOSED' | 'BREAK';
+  manual_open_at: Date | null;
   is_active: boolean;
   rating_sum: number;
   rating_count: number;
@@ -64,6 +65,7 @@ export interface BestSellerMenuRow {
   sold_count: number;
   shop_name: string;
   shop_op_status: 'OPEN' | 'CLOSED' | 'BREAK';
+  shop_manual_open_at: Date | null;
   shop_is_active: boolean;
   shop_rating_sum: number;
   shop_rating_count: number;
@@ -304,7 +306,7 @@ export class ShopsRepository {
         SELECT 1 FROM favorite_shops fs WHERE fs.shop_id = s.id AND fs.user_id = ${f.favoritesOf})`);
     }
     return this.prisma.$queryRaw<NearbyRow[]>`
-      SELECT s.id, s.name, s.op_status, s.is_active, s.rating_sum, s.rating_count,
+      SELECT s.id, s.name, s.op_status, s.manual_open_at, s.is_active, s.rating_sum, s.rating_count,
              ST_Distance(s.location, ${point}) AS distance_m,
              b.public_id AS banner_public_id, b.version AS banner_version
       FROM shops s
@@ -318,7 +320,8 @@ export class ShopsRepository {
   private nearCte(f: BestSellerFilter): Prisma.Sql {
     const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${f.lng}, ${f.lat}), 4326)::geography`;
     return Prisma.sql`near AS (
-      SELECT s.id, s.name, s.op_status, s.is_active, s.rating_sum, s.rating_count, s.banner_asset_id,
+      SELECT s.id, s.name, s.op_status, s.manual_open_at, s.is_active, s.rating_sum, s.rating_count,
+             s.banner_asset_id,
              ST_Distance(s.location, ${point}) AS distance_m,
              CASE WHEN s.rating_count > 0 THEN s.rating_sum::float8 / s.rating_count END AS rating_avg
       FROM shops s
@@ -340,7 +343,8 @@ export class ShopsRepository {
         WHERE o.status = 'DELIVERED' AND o.delivered_at >= ${f.since}
         GROUP BY o.shop_id
       )
-      SELECT n.id, n.name, n.op_status, n.is_active, n.rating_sum, n.rating_count, n.distance_m,
+      SELECT n.id, n.name, n.op_status, n.manual_open_at, n.is_active, n.rating_sum, n.rating_count,
+             n.distance_m,
              b.public_id AS banner_public_id, b.version AS banner_version,
              COALESCE(sold.sold, 0)::int AS sold_count
       FROM near n
@@ -369,7 +373,8 @@ export class ShopsRepository {
       cand AS (
         SELECT m.id, m.shop_id, m.name, m.price, m.is_available, m.is_recommended,
                m.photo_asset_id, m.sort_order, COALESCE(sold.sold, 0)::int AS sold_count,
-               n.name AS shop_name, n.op_status AS shop_op_status, n.is_active AS shop_is_active,
+               n.name AS shop_name, n.op_status AS shop_op_status,
+               n.manual_open_at AS shop_manual_open_at, n.is_active AS shop_is_active,
                n.rating_sum AS shop_rating_sum, n.rating_count AS shop_rating_count,
                n.rating_avg, n.distance_m
         FROM menu_items m
@@ -387,7 +392,8 @@ export class ShopsRepository {
          LIMIT ${f.limit})
       )
       SELECT p.id, p.shop_id, p.name, p.price, p.is_available, p.is_recommended, p.sold_count,
-             p.shop_name, p.shop_op_status, p.shop_is_active, p.shop_rating_sum,
+             p.shop_name, p.shop_op_status, p.shop_manual_open_at, p.shop_is_active,
+             p.shop_rating_sum,
              p.shop_rating_count, p.distance_m,
              a.public_id AS photo_public_id, a.version AS photo_version
       FROM picked p
