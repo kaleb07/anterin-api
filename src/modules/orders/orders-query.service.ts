@@ -39,7 +39,14 @@ import {
 } from './order-state-machine';
 import type { ActorRef } from './orders.service';
 
-type OrderWithItems = Order & { items: OrderItem[] };
+/** Foto menu ikut dimuat agar item pesanan bisa menampilkan gambar aslinya (null bila tanpa foto). */
+const itemPhoto = {
+  menuItem: { select: { photo: { select: { publicId: true, version: true, format: true } } } },
+} satisfies Prisma.OrderItemInclude;
+export type OrderItemWithPhoto = OrderItem & {
+  menuItem: { photo: { publicId: string; version: number | null; format: string | null } | null };
+};
+type OrderWithItems = Order & { items: OrderItemWithPhoto[] };
 
 /** Titik jemput/antar + target berikutnya satu job (saran rute peta lacak). */
 export interface RouteJobPoints {
@@ -62,7 +69,9 @@ export interface CourierJob {
   drop: { lat: number; lng: number };
 }
 
-const withItems = { items: { orderBy: { id: 'asc' } } } satisfies Prisma.OrderInclude;
+const withItems = {
+  items: { orderBy: { id: 'asc' }, include: itemPhoto },
+} satisfies Prisma.OrderInclude;
 
 const CUSTOMER_TAB: Record<(typeof CUSTOMER_TABS)[number], OrderStatus[]> = {
   ACTIVE: [...ACTIVE_STATUSES],
@@ -92,6 +101,10 @@ export class OrdersQueryService implements OnModuleInit {
     private readonly deletion: AccountDeletionRegistry,
     private readonly uploads: UploadsService,
   ) {}
+
+  /** URL CDN foto menu item pesanan (kecil, 240 px); null bila menu tidak berfoto. */
+  readonly itemPhotoUrl = (i: OrderItemWithPhoto): string | null =>
+    this.uploads.publicUrl(i.menuItem.photo, 240);
 
   onModuleInit(): void {
     // 12j: tidak bisa hapus akun selama ada pesanan berjalan (sebagai pelanggan, warung, atau kurir).
@@ -151,7 +164,7 @@ export class OrdersQueryService implements OnModuleInit {
     ]);
     const now = new Date();
     return rows.map((o) => ({
-      ...baseResponse(o, 'CUSTOMER'),
+      ...baseResponse(o, 'CUSTOMER', this.itemPhotoUrl),
       shop: {
         id: o.shopId,
         name: o.shopName,
@@ -269,7 +282,7 @@ export class OrdersQueryService implements OnModuleInit {
     ]);
     const reviewOf = new Map(reviews.map(({ orderId, ...r }) => [orderId, r]));
     return rows.map((o) => {
-      const base = baseResponse(o, 'MERCHANT');
+      const base = baseResponse(o, 'MERCHANT', this.itemPhotoUrl);
       return {
         ...base,
         // "Serahkan ke kurir" baru muncul setelah ada kurir.
@@ -331,7 +344,7 @@ export class OrdersQueryService implements OnModuleInit {
     return rows.map((o) => {
       const p = pickups.get(o.shopId)!;
       return {
-        ...baseResponse(o, 'COURIER'),
+        ...baseResponse(o, 'COURIER', this.itemPhotoUrl),
         actions: courierActions(o),
         stage: courierStage(o),
         pickup: { shopName: o.shopName, address: p.address, location: p.location, phone: p.phone },

@@ -165,6 +165,7 @@ export class AdminOrdersService {
           qty: i.qty,
           lineTotal: i.lineTotal,
           removed: i.removedAt !== null,
+          photoUrl: this.orders.itemPhotoUrl(i),
         })),
         timeline: timeline(o),
         funds: {

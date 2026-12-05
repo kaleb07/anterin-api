@@ -122,7 +122,7 @@ export function timeline(o: TimelineOrder): OrderTimelineStep[] {
   ];
 }
 
-export function itemResponse(i: OrderItem): OrderItemResponse {
+export function itemResponse(i: OrderItem, photoUrl: string | null = null): OrderItemResponse {
   return {
     id: i.id,
     menuItemId: i.menuItemId,
@@ -133,16 +133,22 @@ export function itemResponse(i: OrderItem): OrderItemResponse {
     lineTotal: i.lineTotal,
     note: i.note,
     removed: i.removedAt !== null,
+    photoUrl,
   };
 }
 
-export function baseResponse(o: Order & { items: OrderItem[] }, actor: OrderActor) {
+export function baseResponse<I extends OrderItem>(
+  o: Order & { items: I[] },
+  actor: OrderActor,
+  /** Foto menu per item (opsional; tanpa → photoUrl null). */
+  photoOf?: (i: I) => string | null,
+) {
   return {
     id: o.id,
     code: o.code,
     status: o.status,
     statusLabel: statusLabel(o.status, actor),
-    items: o.items.map(itemResponse),
+    items: o.items.map((i) => itemResponse(i, photoOf?.(i) ?? null)),
     shopNote: o.shopNote,
     cancelReason: o.cancelReason,
     cancelNote: o.cancelNote,

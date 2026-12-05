@@ -222,6 +222,12 @@ export class OrderItemResponse {
   @ApiProperty({ nullable: true, type: String }) note!: string | null;
   @ApiProperty({ description: 'Dihapus warung (menu habis) — tidak dihitung di total' })
   removed!: boolean;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Foto menu saat ini (CDN, 240 px); null bila menu tanpa foto',
+  })
+  photoUrl!: string | null;
 }
 
 export class OrderShopResponse {
