@@ -64,6 +64,12 @@ export class ShopListItemResponse {
   @ApiProperty({ example: 1.2 }) distanceKm!: number;
   @ApiProperty({ type: RatingResponse }) rating!: RatingResponse;
   @ApiProperty({ nullable: true, type: String }) bannerUrl!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Foto profil warung (foto akun pemilik, CDN); null → inisial',
+  })
+  logoUrl!: string | null;
   @ApiProperty({ type: OpenStateResponse }) openState!: OpenStateResponse;
   @ApiProperty() isFavorite!: boolean;
   @ApiProperty({ nullable: true, type: String, example: 'Diskon 20% menu pilihan' })
@@ -147,6 +153,12 @@ export class ShopDetailResponse {
   @ApiProperty({ type: [ShopHoursResponse] }) hours!: ShopHoursResponse[];
   @ApiProperty({ type: RatingResponse }) rating!: RatingResponse;
   @ApiProperty({ nullable: true, type: String }) bannerUrl!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Foto profil warung (foto akun pemilik, CDN); null → inisial',
+  })
+  logoUrl!: string | null;
   @ApiProperty({ type: OpenStateResponse }) openState!: OpenStateResponse;
   @ApiProperty({ nullable: true, type: Number }) distanceKm!: number | null;
   @ApiProperty() isFavorite!: boolean;

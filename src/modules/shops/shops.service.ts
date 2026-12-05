@@ -54,6 +54,9 @@ const MAX_SCAN = 300;
 /** Hari libur yang ikut di respons merchant (M10). */
 const MERCHANT_HOLIDAYS = 10;
 
+/** Lebar thumbnail foto profil warung (avatar 300×300 asli). */
+const SHOP_LOGO_WIDTH = 160;
+
 type ShopWithMedia = Shop & { banner: UploadedAsset | null };
 type ItemWithPhoto = MenuItem & { photo: UploadedAsset | null };
 type SpecialPrices = Map<string, { price: number; title: string; endsAt: Date }>;
@@ -103,6 +106,8 @@ export interface ShopCardContext {
   livePromos: PromoRule[];
   /** Istirahat berbatas, hari libur & status ramai per warung (`ShopsRepository.operationalFor`). */
   ops: Map<string, ShopOperational>;
+  /** Foto profil warung (foto akun pemilik) per id warung (`ShopsService.logoUrls`). */
+  logos: Map<string, string>;
   now: Date;
 }
 
@@ -311,6 +316,31 @@ export class ShopsService {
     return { ...shop, location: await this.repo.location(shopId) };
   }
 
+  /**
+   * Foto profil warung = foto akun pemiliknya (diatur di Profil merchant), thumbnail CDN.
+   * Warung tanpa foto / pemilik dihapus tidak ada di map → FE memakai inisial.
+   */
+  async logoUrls(shopIds: ReadonlyArray<string>): Promise<Map<string, string>> {
+    const ids = [...new Set(shopIds)];
+    if (!ids.length) return new Map();
+    const rows = await this.prisma.shop.findMany({
+      where: {
+        id: { in: ids },
+        owner: { avatarAssetId: { not: null }, status: { not: 'DELETED' } },
+      },
+      select: {
+        id: true,
+        owner: { select: { avatar: { select: { publicId: true, version: true, format: true } } } },
+      },
+    });
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      const url = this.uploads.publicUrl(r.owner.avatar, SHOP_LOGO_WIDTH);
+      if (url) map.set(r.id, url);
+    }
+    return map;
+  }
+
   /** `pickupInfo` untuk banyak warung sekaligus (satu kueri). Warung yang tidak ada tidak masuk map. */
   async pickupInfos(shopIds: string[]): Promise<Map<string, PickupInfo>> {
     const rows = await this.repo.pickupRows([...new Set(shopIds)]);
@@ -451,14 +481,15 @@ export class ShopsService {
     });
     const ids = rows.map((r) => r.id);
     const now = new Date();
-    const [hours, categories, favorites, livePromos, ops] = await Promise.all([
+    const [hours, categories, favorites, livePromos, ops, logos] = await Promise.all([
       this.repo.hoursFor(ids),
       this.repo.categoriesFor(ids),
       userId ? this.repo.favoriteIds(userId, ids) : Promise.resolve(new Set<string>()),
       this.livePromos(ids, now),
       this.repo.operationalFor(ids, now),
+      this.logoUrls(ids),
     ]);
-    const ctx: ShopCardContext = { categories, hours, favorites, livePromos, ops, now };
+    const ctx: ShopCardContext = { categories, hours, favorites, livePromos, ops, logos, now };
     const items = rows.map((r) => this.shopCard(r, ctx));
     // Warung buka lebih dulu, lalu yang terdekat.
     items.sort(
@@ -668,6 +699,7 @@ export class ShopsService {
         r.banner_public_id ? { publicId: r.banner_public_id, version: r.banner_version } : null,
         640,
       ),
+      logoUrl: ctx.logos.get(r.id) ?? null,
       openState: this.stateOf(
         { isActive: r.is_active, opStatus: r.op_status },
         ctx.hours.filter((h) => h.shopId === r.id),
@@ -734,9 +766,10 @@ export class ShopsService {
       },
     });
     const now = new Date();
-    const [promos, ops] = await Promise.all([
+    const [promos, ops, logos] = await Promise.all([
       this.livePromos([shopId], now),
       this.repo.operationalFor([shopId], now),
+      this.logoUrls([shopId]),
     ]);
     const specials = this.specialPrices(promos, now);
     const items = shop.menuItems.map((i) => this.menuItemResponse(i, specials));
@@ -761,6 +794,7 @@ export class ShopsService {
       hours: shop.hours.map((h) => this.hoursResponse(h)),
       rating: shopRating(shop.ratingSum, shop.ratingCount),
       bannerUrl: this.uploads.publicUrl(shop.banner, 960),
+      logoUrl: logos.get(shopId) ?? null,
       openState: this.stateOf(shop, shop.hours, ops.get(shopId), now),
       recommended: items.filter((i) => i.isRecommended),
       // "Diskon untukmu" (03/03b): promo keranjang warung yang sedang berlaku.

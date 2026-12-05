@@ -157,10 +157,11 @@ export class OrdersQueryService implements OnModuleInit {
   }
 
   async toCustomer(rows: OrderWithItems[]): Promise<OrderResponse[]> {
-    const [couriers, shops] = await Promise.all([
+    const [couriers, shops, logos] = await Promise.all([
       this.couriers(rows),
       // Satu kueri untuk semua warung di halaman ini (relasi Restrict → warung selalu ada).
       this.shops.pickupInfos(rows.map((r) => r.shopId)),
+      this.shops.logoUrls(rows.map((r) => r.shopId)),
     ]);
     const now = new Date();
     return rows.map((o) => ({
@@ -170,6 +171,7 @@ export class OrdersQueryService implements OnModuleInit {
         name: o.shopName,
         address: shops.get(o.shopId)!.address,
         location: shops.get(o.shopId)!.location,
+        logoUrl: logos.get(o.shopId) ?? null,
       },
       delivery: delivery(o),
       payment: {

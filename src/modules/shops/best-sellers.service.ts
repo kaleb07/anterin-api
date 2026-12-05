@@ -52,14 +52,15 @@ export class BestSellersService {
 
     const listIds = shopPicks.map((p) => p.id);
     const allIds = [...new Set([...listIds, ...menuPicks.map((p) => p.row.shop_id)])];
-    const [hours, categories, livePromos, ops] = await Promise.all([
+    const [hours, categories, livePromos, ops, logos] = await Promise.all([
       this.repo.hoursFor(allIds),
       this.repo.categoriesFor(listIds),
       this.shops.livePromos(allIds, now),
       this.repo.operationalFor(allIds, now),
+      this.shops.logoUrls(listIds),
     ]);
     const specials = this.shops.specialPrices(livePromos, now);
-    const ctx = { categories, hours, favorites: new Set<string>(), livePromos, ops, now };
+    const ctx = { categories, hours, favorites: new Set<string>(), livePromos, ops, logos, now };
 
     return {
       windowDays: BEST_SELLER_WINDOW_DAYS,

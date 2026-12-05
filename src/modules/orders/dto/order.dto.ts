@@ -238,6 +238,12 @@ export class OrderShopResponse {
   address!: string;
   @ApiProperty({ type: LatLngDto, description: 'Titik jemput (marker warung di peta lacak)' })
   location!: LatLngDto;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Foto profil warung (foto akun pemilik, CDN); null → inisial',
+  })
+  logoUrl!: string | null;
 }
 
 export class OrderDeliveryResponse {
