@@ -28,7 +28,13 @@ interface Order {
   payment: { total: number; itemDiscount: number; subtotal: number; deliveryFee: number };
   timeline: { step: string; at: string | null }[];
   courier: { name: string; plate: string } | null;
-  shop: { id: string; name: string; address: string; location: { lat: number; lng: number } };
+  shop: {
+    id: string;
+    name: string;
+    address: string;
+    location: { lat: number; lng: number };
+    logoUrl: string | null;
+  };
 }
 
 describe('Pesanan makanan (e2e)', () => {
@@ -228,6 +234,7 @@ describe('Pesanan makanan (e2e)', () => {
         name: 'Bakmi Jaya Order',
         address: expect.any(String),
         location: { lat: expect.closeTo(base.lat, 6), lng: expect.closeTo(base.lng, 6) },
+        logoUrl: null,
       });
       const list = await http()
         .get('/api/v1/orders?tab=ACTIVE')

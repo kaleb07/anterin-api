@@ -560,6 +560,7 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
           'distanceKm',
           'rating',
           'bannerUrl',
+          'logoUrl',
           'openState',
           'isFavorite',
           'promoTitle',
