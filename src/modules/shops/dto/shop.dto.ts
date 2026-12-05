@@ -22,6 +22,18 @@ import { IsIndonesianPhone, IsTrimmedString } from '@/common/validators';
 import { ShopOperationalStatus } from '@/infrastructure/prisma/generated/enums';
 import { LatLngDto } from '@/modules/addresses/dto/address.dto';
 
+/** Admin: perbarui alamat & titik lokasi warung (verifikasi mitra). */
+export class AdminShopLocationDto {
+  @ApiProperty({ example: 'Jl. Dipatiukur No. 30, Coblong, Bandung' })
+  @IsTrimmedString(5, 255)
+  address!: string;
+
+  @ApiProperty({ type: LatLngDto })
+  @ValidateNested()
+  @Type(() => LatLngDto)
+  location!: LatLngDto;
+}
+
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export class ShopHoursDto {

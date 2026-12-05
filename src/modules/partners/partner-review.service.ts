@@ -6,12 +6,15 @@ import { MailService } from '@/infrastructure/mail/mail.service';
 import { UsersService } from '@/modules/users/users.service';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import { AuditService } from '@/modules/audit/audit.service';
+import type { UpdateShopProfileDto } from '@/modules/shops/dto/shop.dto';
 import { ShopsService } from '@/modules/shops/shops.service';
+import type { ApplicationItemKind } from '@/infrastructure/prisma/generated/enums';
 import type {
   AdminApplicationDetailResponse,
   ApplicationListItemResponse,
   ListApplicationsQueryDto,
   ReviewApplicationDto,
+  VehicleDto,
 } from './dto/partner.dto';
 import { adminApplicationWhere } from './application-filters';
 import { PartnerApplicationsService } from './partner-applications.service';
@@ -188,6 +191,110 @@ export class PartnerReviewService {
       );
     }
     return this.detail(id);
+  }
+
+  /**
+   * Admin memperbarui alamat & titik lokasi warung dari detail verifikasi mitra (warung pindah,
+   * titik pendaftaran meleset). Hanya pendaftar warung yang sudah mengisi data warung; tercatat di
+   * audit log (before/after).
+   */
+  async updateShopLocation(
+    adminId: string,
+    id: string,
+    input: { address: string; location: { lat: number; lng: number } },
+  ): Promise<AdminApplicationDetailResponse> {
+    const app = await this.prisma.partnerApplication.findUnique({
+      where: { id },
+      select: { id: true, type: true, userId: true },
+    });
+    if (!app) throw new NotFoundException();
+    if (app.type !== 'MERCHANT') throw this.invalid('Lokasi warung hanya untuk pendaftar warung.');
+    const res = await this.shops.updateLocationByAdmin(app.userId, input);
+    if (!res) throw this.invalid('Pendaftar belum mengisi data warung.');
+    await this.audit.record({
+      actorId: adminId,
+      action: 'shop.location_update',
+      entityType: 'partner_application',
+      entityId: id,
+      before: res.before,
+      after: { address: input.address, location: input.location },
+    });
+    return this.detail(id);
+  }
+
+  /** Signature unggah dokumen atas nama pendaftar (admin). */
+  async documentSignature(adminId: string, id: string, kind: ApplicationItemKind) {
+    const app = await this.appOf(id);
+    return this.applications.documentSignatureForAdmin(app.userId, adminId, kind);
+  }
+
+  /** Admin mengganti dokumen pendaftar (berkas hasil unggah atas namanya). */
+  async replaceDocument(
+    adminId: string,
+    id: string,
+    kind: ApplicationItemKind,
+    publicId: string,
+  ): Promise<AdminApplicationDetailResponse> {
+    const app = await this.appOf(id);
+    const res = await this.applications.replaceDocumentByAdmin(app.userId, kind, publicId);
+    await this.audit.record({
+      actorId: adminId,
+      action: 'partner_application.document_replace',
+      entityType: 'partner_application',
+      entityId: id,
+      before: { kind, hadDocument: res.hadDocument, status: res.previousStatus },
+      after: { kind, status: 'ACCEPTED' },
+    });
+    return this.detail(id);
+  }
+
+  /** Admin mengubah data warung (nama, telepon, deskripsi, kategori). */
+  async updateShopData(
+    adminId: string,
+    id: string,
+    dto: UpdateShopProfileDto,
+  ): Promise<AdminApplicationDetailResponse> {
+    const app = await this.appOf(id);
+    if (app.type !== 'MERCHANT') throw this.invalid('Data warung hanya untuk pendaftar warung.');
+    const res = await this.applications.updateShopDataByAdmin(app.userId, dto);
+    await this.audit.record({
+      actorId: adminId,
+      action: 'partner_application.shop_data_update',
+      entityType: 'partner_application',
+      entityId: id,
+      before: res.before,
+      after: { ...dto },
+    });
+    return this.detail(id);
+  }
+
+  /** Admin mengubah data kendaraan kurir. */
+  async updateVehicle(
+    adminId: string,
+    id: string,
+    dto: VehicleDto,
+  ): Promise<AdminApplicationDetailResponse> {
+    const app = await this.appOf(id);
+    if (app.type !== 'COURIER') throw this.invalid('Data kendaraan hanya untuk pendaftar kurir.');
+    const res = await this.applications.updateVehicleByAdmin(app.userId, dto);
+    await this.audit.record({
+      actorId: adminId,
+      action: 'partner_application.vehicle_update',
+      entityType: 'partner_application',
+      entityId: id,
+      before: res.before,
+      after: { ...dto },
+    });
+    return this.detail(id);
+  }
+
+  private async appOf(id: string) {
+    const app = await this.prisma.partnerApplication.findUnique({
+      where: { id },
+      select: { id: true, type: true, userId: true },
+    });
+    if (!app) throw new NotFoundException();
+    return app;
   }
 
   private invalid(message: string): AppException {

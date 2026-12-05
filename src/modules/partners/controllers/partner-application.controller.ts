@@ -15,7 +15,11 @@ import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { CreateBankAccountDto } from '@/modules/bank-accounts/bank-accounts.dto';
 import { WorkAreasDto } from '@/modules/couriers/work-areas.dto';
-import { UpsertShopDto } from '@/modules/shops/dto/shop.dto';
+import {
+  AdminShopLocationDto,
+  UpdateShopProfileDto,
+  UpsertShopDto,
+} from '@/modules/shops/dto/shop.dto';
 import { AttachAssetDto } from '@/modules/uploads/uploads.dto';
 import {
   AdminApplicationDetailResponse,
@@ -150,6 +154,75 @@ export class AdminPartnerApplicationsController {
   @ApiOkResponse({ type: AdminApplicationDetailResponse })
   detail(@Param('id', ParseCuidPipe) id: string): Promise<AdminApplicationDetailResponse> {
     return this.review.detail(id);
+  }
+
+  @Post(':id/documents/:kind/signature')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Signature unggah dokumen atas nama pendaftar (admin mengganti dokumen)',
+    description: 'Berkas dimiliki pendaftar; lampirkan lewat PUT :id/documents/:kind.',
+  })
+  documentSignature(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', ParseCuidPipe) id: string,
+    @Param() p: DocumentKindParam,
+  ) {
+    return this.review.documentSignature(admin.id, id, p.kind);
+  }
+
+  @Put(':id/documents/:kind')
+  @ApiOperation({
+    summary: 'Ganti dokumen pendaftar (admin) → item langsung "Sesuai"',
+    description: 'publicId dari signature admin. Tercatat di audit log.',
+  })
+  @ApiOkResponse({ type: AdminApplicationDetailResponse })
+  replaceDocument(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', ParseCuidPipe) id: string,
+    @Param() p: DocumentKindParam,
+    @Body() dto: AttachAssetDto,
+  ): Promise<AdminApplicationDetailResponse> {
+    return this.review.replaceDocument(admin.id, id, p.kind, dto.publicId);
+  }
+
+  @Put(':id/shop-data')
+  @ApiOperation({
+    summary: 'Ubah data warung pendaftar (nama, telepon, deskripsi, kategori) → item "Sesuai"',
+  })
+  @ApiOkResponse({ type: AdminApplicationDetailResponse })
+  updateShopData(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', ParseCuidPipe) id: string,
+    @Body() dto: UpdateShopProfileDto,
+  ): Promise<AdminApplicationDetailResponse> {
+    return this.review.updateShopData(admin.id, id, dto);
+  }
+
+  @Put(':id/vehicle')
+  @ApiOperation({ summary: 'Ubah data kendaraan pendaftar kurir → item "Sesuai"' })
+  @ApiOkResponse({ type: AdminApplicationDetailResponse })
+  updateVehicle(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', ParseCuidPipe) id: string,
+    @Body() dto: VehicleDto,
+  ): Promise<AdminApplicationDetailResponse> {
+    return this.review.updateVehicle(admin.id, id, dto);
+  }
+
+  @Put(':id/shop-location')
+  @ApiOperation({
+    summary: 'Perbarui alamat & titik lokasi warung (admin)',
+    description:
+      'Untuk pendaftar warung yang sudah mengisi data warung. Bukan warung → 409 REVIEW_INVALID. ' +
+      'Tercatat di audit log (shop.location_update).',
+  })
+  @ApiOkResponse({ type: AdminApplicationDetailResponse })
+  updateShopLocation(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', ParseCuidPipe) id: string,
+    @Body() dto: AdminShopLocationDto,
+  ): Promise<AdminApplicationDetailResponse> {
+    return this.review.updateShopLocation(admin.id, id, dto);
   }
 
   @Post(':id/review')

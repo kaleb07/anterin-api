@@ -214,6 +214,26 @@ export class ShopsService {
     return (await this.prisma.shop.count({ where: { ownerId } })) > 0;
   }
 
+  /** Admin: ganti alamat & titik lokasi warung milik `ownerId`; null bila belum punya warung. */
+  async updateLocationByAdmin(
+    ownerId: string,
+    input: { address: string; location: { lat: number; lng: number } },
+  ): Promise<{
+    before: { address: string; location: { lat: number; lng: number } };
+  } | null> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { ownerId },
+      select: { id: true, address: true },
+    });
+    if (!shop) return null;
+    const before = { address: shop.address, location: await this.repo.location(shop.id) };
+    await this.prisma.$transaction(async (tx) => {
+      await tx.shop.update({ where: { id: shop.id }, data: { address: input.address } });
+      await this.repo.updateLocation(shop.id, input.location.lat, input.location.lng, tx);
+    });
+    return { before };
+  }
+
   /** Persetujuan admin → warung tampil di aplikasi. */
   async activate(ownerId: string, tx: Prisma.TransactionClient): Promise<void> {
     await tx.shop.update({ where: { ownerId }, data: { isActive: true } });

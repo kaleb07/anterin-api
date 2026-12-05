@@ -68,6 +68,28 @@ export class UploadsService implements OnModuleInit {
         HttpStatus.FORBIDDEN,
       );
     }
+    return this.issueSignature(owner.id, owner.id, purpose);
+  }
+
+  /**
+   * Admin mengunggah berkas atas nama pengguna lain (mis. dokumen mitra dari detail verifikasi):
+   * aset dimiliki `ownerId` (agar lolos `verify` saat dilampirkan), batas laju dihitung per admin.
+   * Otorisasi (admin & target yang sah) dilakukan pemanggil.
+   */
+  async createSignatureOnBehalf(
+    ownerId: string,
+    actorId: string,
+    purpose: UploadPurpose,
+  ): Promise<UploadSignatureResponse> {
+    return this.issueSignature(ownerId, actorId, purpose);
+  }
+
+  private async issueSignature(
+    ownerId: string,
+    actorId: string,
+    purpose: UploadPurpose,
+  ): Promise<UploadSignatureResponse> {
+    const rule = PURPOSE_RULES[purpose];
     if (!this.cfg.enabled) {
       throw new AppException(
         ErrorCode.SERVICE_UNAVAILABLE,
@@ -75,7 +97,7 @@ export class UploadsService implements OnModuleInit {
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
-    const rate = await this.limiter.hit(`rl:upload-sign:${owner.id}`, 30, 10 * 60);
+    const rate = await this.limiter.hit(`rl:upload-sign:${actorId}`, 30, 10 * 60);
     if (!rate.allowed) {
       throw new AppException(
         ErrorCode.TOO_MANY_REQUESTS,
@@ -86,9 +108,9 @@ export class UploadsService implements OnModuleInit {
     }
 
     const folder = purposeFolder(this.cfg.rootFolder, purpose);
-    const publicId = purposePublicId(this.cfg.rootFolder, purpose, owner.id, randomToken(12));
+    const publicId = purposePublicId(this.cfg.rootFolder, purpose, ownerId, randomToken(12));
     await this.prisma.uploadedAsset.create({
-      data: { ownerId: owner.id, purpose, publicId, deliveryType: rule.delivery },
+      data: { ownerId, purpose, publicId, deliveryType: rule.delivery },
     });
 
     // Semua parameter ini ikut ditandatangani — FE tidak bisa mengubah tujuan/format.

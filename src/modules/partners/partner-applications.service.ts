@@ -17,7 +17,7 @@ import type { CreateBankAccountDto } from '@/modules/bank-accounts/bank-accounts
 import { BankAccountsService } from '@/modules/bank-accounts/bank-accounts.service';
 import type { WorkAreasDto } from '@/modules/couriers/work-areas.dto';
 import { WorkAreasService } from '@/modules/couriers/work-areas.service';
-import type { UpsertShopDto } from '@/modules/shops/dto/shop.dto';
+import type { UpdateShopProfileDto, UpsertShopDto } from '@/modules/shops/dto/shop.dto';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
 import { UsersService } from '@/modules/users/users.service';
@@ -155,6 +155,121 @@ export class PartnerApplicationsService {
       if (old?.assetId) await this.uploads.release(old.assetId, tx);
     });
     return this.get(userId);
+  }
+
+  // ───────────── Perubahan oleh admin (detail verifikasi mitra) ─────────────
+
+  /** Signature unggah dokumen atas nama pendaftar (aset milik pendaftar, laju per admin). */
+  async documentSignatureForAdmin(userId: string, adminId: string, kind: ApplicationItemKind) {
+    const app = await this.load(userId);
+    this.assertDocumentKind(app, kind);
+    return this.uploads.createSignatureOnBehalf(userId, adminId, 'PARTNER_DOCUMENT');
+  }
+
+  /**
+   * Admin mengganti dokumen pendaftar. Tanpa cek tahap pendaftaran; item langsung "Sesuai"
+   * (admin yang mengunggahnya). Mengembalikan item sebelumnya untuk audit.
+   */
+  async replaceDocumentByAdmin(
+    userId: string,
+    kind: ApplicationItemKind,
+    publicId: string,
+  ): Promise<{ hadDocument: boolean; previousStatus: string | null }> {
+    const app = await this.load(userId);
+    this.assertDocumentKind(app, kind);
+    const { asset, resource } = await this.uploads.verify(userId, 'PARTNER_DOCUMENT', publicId);
+    const old = app.items.find((i) => i.kind === kind);
+    await this.prisma.$transaction(async (tx) => {
+      await this.uploads.markAttached(asset, resource, tx);
+      await tx.applicationItem.upsert({
+        where: { applicationId_kind: { applicationId: app.id, kind } },
+        create: {
+          applicationId: app.id,
+          kind,
+          assetId: asset.id,
+          status: 'ACCEPTED',
+          reviewedAt: new Date(),
+        },
+        update: { assetId: asset.id, status: 'ACCEPTED', reason: null, reviewedAt: new Date() },
+      });
+      if (old?.assetId) await this.uploads.release(old.assetId, tx);
+    });
+    return { hadDocument: !!old?.assetId, previousStatus: old?.status ?? null };
+  }
+
+  /** Admin mengubah data kendaraan kurir; item VEHICLE_DATA → "Sesuai". */
+  async updateVehicleByAdmin(userId: string, dto: VehicleDto) {
+    const app = await this.load(userId);
+    this.assertType(app, 'COURIER');
+    const before = {
+      vehicleType: app.vehicleType,
+      brand: app.vehicleBrand,
+      year: app.vehicleYear,
+      plate: app.vehiclePlate,
+      color: app.vehicleColor,
+    };
+    await this.prisma.$transaction(async (tx) => {
+      await tx.partnerApplication.update({
+        where: { id: app.id },
+        data: {
+          vehicleType: dto.vehicleType,
+          vehicleBrand: dto.brand,
+          vehicleYear: dto.year,
+          vehiclePlate: dto.plate,
+          vehicleColor: dto.color,
+        },
+      });
+      await this.acceptItem(app.id, 'VEHICLE_DATA', tx);
+    });
+    return { before };
+  }
+
+  /** Admin mengubah data warung (nama, kontak, deskripsi, kategori); item SHOP_DATA → "Sesuai". */
+  async updateShopDataByAdmin(userId: string, dto: UpdateShopProfileDto) {
+    const app = await this.load(userId);
+    this.assertType(app, 'MERCHANT');
+    const before = await this.shops.summaryForOwner(userId);
+    if (!before) {
+      throw new AppException(
+        ErrorCode.REVIEW_INVALID,
+        'Pendaftar belum mengisi data warung.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    await this.shops.updateProfile(userId, dto);
+    await this.acceptItem(app.id, 'SHOP_DATA');
+    return {
+      before: {
+        name: before.name,
+        phone: before.phone,
+        description: before.description,
+        categorySlugs: before.categories.map((c) => c.slug),
+      },
+    };
+  }
+
+  /** Item ditandai "Sesuai" oleh admin (dibuat bila belum ada). */
+  private async acceptItem(
+    applicationId: string,
+    kind: ApplicationItemKind,
+    tx: Prisma.TransactionClient = this.prisma,
+  ) {
+    const now = new Date();
+    await tx.applicationItem.upsert({
+      where: { applicationId_kind: { applicationId, kind } },
+      create: { applicationId, kind, status: 'ACCEPTED', reviewedAt: now },
+      update: { status: 'ACCEPTED', reason: null, reviewedAt: now },
+    });
+  }
+
+  private assertDocumentKind(app: AppWithItems, kind: ApplicationItemKind): void {
+    if (DOCUMENT_KINDS.has(kind) && allowedKinds(app.type).includes(kind)) return;
+    throw new AppException(
+      ErrorCode.VALIDATION_ERROR,
+      'Data yang dikirim tidak valid.',
+      HttpStatus.BAD_REQUEST,
+      [{ field: 'kind', messages: ['Dokumen ini tidak diperlukan untuk jenis pendaftaran ini.'] }],
+    );
   }
 
   /** Lengkapi data – rekening pencairan (satu rekening utama; nama pemilik = nama akun). */
