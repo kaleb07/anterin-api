@@ -60,6 +60,8 @@ export class BestSellersService {
       this.shops.logoUrls(listIds),
     ]);
     const specials = this.shops.specialPrices(livePromos, now);
+    // Cuplikan menu untuk daftar "Warung" (layout kartu sama dengan /jelajahi).
+    const previews = await this.shops.menuPreviews(listIds, livePromos, now);
     const ctx = { categories, hours, favorites: new Set<string>(), livePromos, ops, logos, now };
 
     return {
@@ -99,6 +101,7 @@ export class BestSellersService {
       }),
       shops: shopPicks.map(({ row, soldCount }) => ({
         ...this.shops.shopCard(row, ctx),
+        menuPreview: previews.get(row.id) ?? [],
         soldCount,
       })),
     };

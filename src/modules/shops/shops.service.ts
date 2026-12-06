@@ -565,7 +565,7 @@ export class ShopsService {
   }
 
   /** ≤ MENU_PREVIEW_LIMIT menu tersedia per warung (rekomendasi → urutan menu), dengan harga spesial. */
-  private async menuPreviews(
+  async menuPreviews(
     shopIds: string[],
     livePromos: PromoRule[],
     now: Date,
