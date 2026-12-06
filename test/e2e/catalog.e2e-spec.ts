@@ -546,30 +546,11 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
         .expect(400);
     });
 
-    it('data baru: tidak kosong — cadangan soldCount 0 (menu rekomendasi, warung terdekat)', async () => {
+    it('data baru: warung terlaris kosong (belum ada penjualan); menu tetap pakai cadangan', async () => {
       const r = await best();
       expect(r.windowDays).toBe(30);
-      const shops = ourShops(r.shops);
-      expect(shops.map((s) => s.id).sort()).toEqual([shopIds.near, shopIds.near2].sort());
-      expect(shops.every((s) => s.soldCount === 0 && s.isFavorite === false)).toBe(true);
-      expect(Object.keys(shops[0]).sort()).toEqual(
-        [
-          'id',
-          'name',
-          'categories',
-          'distanceKm',
-          'rating',
-          'bannerUrl',
-          'logoUrl',
-          'openState',
-          'isFavorite',
-          'promoTitle',
-          'etaMinutes',
-          'promos',
-          'menuPreview',
-          'soldCount',
-        ].sort(),
-      );
+      // Warung tanpa penjualan dalam jendela tidak muncul di "warung terlaris".
+      expect(ourShops(r.shops)).toEqual([]);
 
       const menu = ourMenu(r.menu);
       expect(menu.map((m) => m.menuItemId)).toEqual([bakmiItemId]); // menu terhapus tidak ikut
@@ -596,9 +577,28 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
       const menu = ourMenu(r.menu);
       expect(menu.find((m) => m.menuItemId === bakmiItemId)?.soldCount).toBe(3);
 
+      // Hanya warung dengan penjualan dalam jendela yang tampil (near2 tanpa penjualan → tersaring).
       const shops = ourShops(r.shops);
-      expect(shops.map((s) => s.id)).toEqual([shopIds.near, shopIds.near2]); // terjual dulu
-      expect(shops.map((s) => s.soldCount)).toEqual([1, 0]);
+      expect(shops.map((s) => s.id)).toEqual([shopIds.near]);
+      expect(shops.map((s) => s.soldCount)).toEqual([1]);
+      expect(Object.keys(shops[0]).sort()).toEqual(
+        [
+          'id',
+          'name',
+          'categories',
+          'distanceKm',
+          'rating',
+          'bannerUrl',
+          'logoUrl',
+          'openState',
+          'isFavorite',
+          'promoTitle',
+          'etaMinutes',
+          'promos',
+          'menuPreview',
+          'soldCount',
+        ].sort(),
+      );
 
       // Di luar radius → tidak tampil
       const away = await best({ lat: base.lat - 0.5, radiusKm: 0.5 });

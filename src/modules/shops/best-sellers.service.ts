@@ -28,14 +28,17 @@ export class BestSellersService {
       this.repo.bestSellerMenuItems(filter),
     ]);
 
+    // Beranda hanya menampilkan warung yang sudah punya penjualan dalam jendela.
     const shopPicks = rankBestSellers(
-      shopRows.map((r) => ({
-        id: r.id,
-        soldCount: Number(r.sold_count),
-        ratingAverage: ratingAverage(Number(r.rating_sum), Number(r.rating_count)),
-        distanceM: Number(r.distance_m),
-        row: r,
-      })),
+      shopRows
+        .filter((r) => Number(r.sold_count) > 0)
+        .map((r) => ({
+          id: r.id,
+          soldCount: Number(r.sold_count),
+          ratingAverage: ratingAverage(Number(r.rating_sum), Number(r.rating_count)),
+          distanceM: Number(r.distance_m),
+          row: r,
+        })),
       query.limit,
     );
     const menuPicks = rankBestSellers(
@@ -60,8 +63,13 @@ export class BestSellersService {
       this.shops.logoUrls(listIds),
     ]);
     const specials = this.shops.specialPrices(livePromos, now);
-    // Cuplikan menu untuk daftar "Warung" (layout kartu sama dengan /jelajahi).
-    const previews = await this.shops.menuPreviews(listIds, livePromos, now);
+    // Menu terlaris tiap warung (hanya yang pernah terjual, urut jumlah terjual).
+    const previews = await this.shops.bestSellingMenuPreviews(
+      listIds,
+      filter.since,
+      livePromos,
+      now,
+    );
     const ctx = { categories, hours, favorites: new Set<string>(), livePromos, ops, logos, now };
 
     return {

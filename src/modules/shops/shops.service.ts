@@ -565,6 +565,50 @@ export class ShopsService {
   }
 
   /** ≤ MENU_PREVIEW_LIMIT menu tersedia per warung (rekomendasi → urutan menu), dengan harga spesial. */
+  /**
+   * Menu terlaris per warung untuk beranda: hanya menu yang terjual (pesanan DELIVERED sejak
+   * `since`, baris yang dihapus tidak dihitung), urut jumlah terjual, ≤ MENU_PREVIEW_LIMIT per warung.
+   * Menu yang sudah dihapus / sedang habis tidak ditampilkan.
+   */
+  async bestSellingMenuPreviews(
+    shopIds: string[],
+    since: Date,
+    livePromos: PromoRule[],
+    now: Date,
+  ): Promise<Map<string, MenuItemResponse[]>> {
+    const map = new Map<string, MenuItemResponse[]>();
+    if (!shopIds.length) return map;
+    const sold = await this.prisma.orderItem.groupBy({
+      by: ['menuItemId'],
+      where: {
+        removedAt: null,
+        order: { shopId: { in: shopIds }, status: 'DELIVERED', deliveredAt: { gte: since } },
+      },
+      _sum: { qty: true },
+    });
+    const soldOf = new Map(sold.map((r) => [r.menuItemId, r._sum.qty ?? 0]));
+    const ids = [...soldOf].filter(([, n]) => n > 0).map(([id]) => id);
+    if (!ids.length) return map;
+    const rows = await this.prisma.menuItem.findMany({
+      where: { id: { in: ids }, deletedAt: null, isAvailable: true },
+      include: { photo: true },
+    });
+    rows.sort(
+      (a, b) =>
+        (soldOf.get(b.id) ?? 0) - (soldOf.get(a.id) ?? 0) ||
+        Number(b.isRecommended) - Number(a.isRecommended) ||
+        a.sortOrder - b.sortOrder,
+    );
+    const specials = this.specialPrices(livePromos, now);
+    for (const r of rows) {
+      const list = map.get(r.shopId) ?? [];
+      if (list.length >= MENU_PREVIEW_LIMIT) continue;
+      list.push(this.menuItemResponse(r, specials));
+      map.set(r.shopId, list);
+    }
+    return map;
+  }
+
   async menuPreviews(
     shopIds: string[],
     livePromos: PromoRule[],
