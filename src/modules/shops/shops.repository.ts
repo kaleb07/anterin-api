@@ -13,6 +13,8 @@ export interface NearbyRow {
   name: string;
   op_status: 'OPEN' | 'CLOSED' | 'BREAK';
   manual_open_at: Date | null;
+  /** "Siap dalam" bawaan warung (menit) – estimasi tiba di kartu. */
+  default_prep_minutes: number;
   is_active: boolean;
   rating_sum: number;
   rating_count: number;
@@ -306,7 +308,8 @@ export class ShopsRepository {
         SELECT 1 FROM favorite_shops fs WHERE fs.shop_id = s.id AND fs.user_id = ${f.favoritesOf})`);
     }
     return this.prisma.$queryRaw<NearbyRow[]>`
-      SELECT s.id, s.name, s.op_status, s.manual_open_at, s.is_active, s.rating_sum, s.rating_count,
+      SELECT s.id, s.name, s.op_status, s.manual_open_at, s.default_prep_minutes, s.is_active,
+             s.rating_sum, s.rating_count,
              ST_Distance(s.location, ${point}) AS distance_m,
              b.public_id AS banner_public_id, b.version AS banner_version
       FROM shops s
@@ -320,8 +323,8 @@ export class ShopsRepository {
   private nearCte(f: BestSellerFilter): Prisma.Sql {
     const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${f.lng}, ${f.lat}), 4326)::geography`;
     return Prisma.sql`near AS (
-      SELECT s.id, s.name, s.op_status, s.manual_open_at, s.is_active, s.rating_sum, s.rating_count,
-             s.banner_asset_id,
+      SELECT s.id, s.name, s.op_status, s.manual_open_at, s.default_prep_minutes, s.is_active,
+             s.rating_sum, s.rating_count, s.banner_asset_id,
              ST_Distance(s.location, ${point}) AS distance_m,
              CASE WHEN s.rating_count > 0 THEN s.rating_sum::float8 / s.rating_count END AS rating_avg
       FROM shops s
@@ -343,8 +346,8 @@ export class ShopsRepository {
         WHERE o.status = 'DELIVERED' AND o.delivered_at >= ${f.since}
         GROUP BY o.shop_id
       )
-      SELECT n.id, n.name, n.op_status, n.manual_open_at, n.is_active, n.rating_sum, n.rating_count,
-             n.distance_m,
+      SELECT n.id, n.name, n.op_status, n.manual_open_at, n.default_prep_minutes, n.is_active,
+             n.rating_sum, n.rating_count, n.distance_m,
              b.public_id AS banner_public_id, b.version AS banner_version,
              COALESCE(sold.sold, 0)::int AS sold_count
       FROM near n

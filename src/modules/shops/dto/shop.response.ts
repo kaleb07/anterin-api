@@ -62,27 +62,8 @@ export class ShopHoursResponse {
   @ApiProperty({ example: '21:00' }) close!: string;
 }
 
-export class ShopListItemResponse {
-  @ApiProperty() id!: string;
-  @ApiProperty() name!: string;
-  @ApiProperty({ type: [ShopCategoryResponse] }) categories!: ShopCategoryResponse[];
-  @ApiProperty({ example: 1.2 }) distanceKm!: number;
-  @ApiProperty({ type: RatingResponse }) rating!: RatingResponse;
-  @ApiProperty({ nullable: true, type: String }) bannerUrl!: string | null;
-  @ApiProperty({
-    nullable: true,
-    type: String,
-    description: 'Foto profil warung (foto akun pemilik, CDN); null → inisial',
-  })
-  logoUrl!: string | null;
-  @ApiProperty({ type: OpenStateResponse }) openState!: OpenStateResponse;
-  @ApiProperty() isFavorite!: boolean;
-  @ApiProperty({ nullable: true, type: String, example: 'Diskon 20% menu pilihan' })
-  promoTitle!: string | null;
-}
-
 export class ShopListResponse {
-  @ApiProperty({ type: [ShopListItemResponse] }) items!: ShopListItemResponse[];
+  @ApiProperty({ type: () => [ShopListItemResponse] }) items!: ShopListItemResponse[];
   @ApiProperty({ type: PageMetaDto }) meta!: PageMetaDto;
   @ApiProperty({ description: 'Jumlah warung buka dalam hasil (layar 02 "11 warung buka")' })
   openCount!: number;
@@ -145,6 +126,39 @@ export class ShopPromoSummaryResponse {
   @ApiProperty({ enum: ['ALL', 'SELECTED'] }) scope!: 'ALL' | 'SELECTED';
   @ApiProperty() stackWithSpecialPrice!: boolean;
   @ApiProperty() endsAt!: Date;
+}
+
+export class ShopListItemResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty({ type: [ShopCategoryResponse] }) categories!: ShopCategoryResponse[];
+  @ApiProperty({ example: 1.2 }) distanceKm!: number;
+  @ApiProperty({ type: RatingResponse }) rating!: RatingResponse;
+  @ApiProperty({ nullable: true, type: String }) bannerUrl!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Foto profil warung (foto akun pemilik, CDN); null → inisial',
+  })
+  logoUrl!: string | null;
+  @ApiProperty({ type: OpenStateResponse }) openState!: OpenStateResponse;
+  @ApiProperty() isFavorite!: boolean;
+  @ApiProperty({ nullable: true, type: String, example: 'Diskon 20% menu pilihan' })
+  promoTitle!: string | null;
+  @ApiProperty({
+    example: 28,
+    description:
+      'Estimasi tiba (menit): waktu siap bawaan warung + perkiraan perjalanan dari jarak',
+  })
+  etaMinutes!: number;
+  @ApiProperty({ type: [ShopPromoSummaryResponse], description: 'Promo keranjang yang berlaku' })
+  promos!: ShopPromoSummaryResponse[];
+  @ApiProperty({
+    type: [MenuItemResponse],
+    description:
+      'Cuplikan ≤ 10 menu tersedia (rekomendasi dulu). Hanya di GET /shops; [] di tempat lain.',
+  })
+  menuPreview!: MenuItemResponse[];
 }
 
 export class ShopDetailResponse {

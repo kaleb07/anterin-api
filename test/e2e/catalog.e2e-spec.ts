@@ -564,6 +564,9 @@ describe('Katalog: warung terdekat, detail, menu, favorit (e2e)', () => {
           'openState',
           'isFavorite',
           'promoTitle',
+          'etaMinutes',
+          'promos',
+          'menuPreview',
           'soldCount',
         ].sort(),
       );

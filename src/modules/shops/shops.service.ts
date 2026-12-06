@@ -31,6 +31,7 @@ import type {
   ShopHolidayResponse,
   ShopSettingsResponse,
   ShopListItemResponse,
+  ShopPromoSummaryResponse,
   ShopListResponse,
 } from './dto/shop.response';
 import { CATEGORY_IMAGE_WIDTH, type CategoryRef, groupMenuByCategory } from './category-rules';
@@ -79,6 +80,38 @@ export const shopRating = (sum: number, count: number) => ({
 
 /** Jarak (meter) → km dibulatkan 0,1 seperti kartu warung (02). */
 export const roundKm = (meters: number) => Math.round(Number(meters) / 100) / 10;
+
+/** Perkiraan perjalanan dari jarak garis lurus (sama dengan estimasi cadangan MapsService). */
+const DETOUR_FACTOR = 1.3;
+const AVG_SPEED_KMH = 22;
+/** Jumlah menu cuplikan per warung di daftar /jelajahi. */
+export const MENU_PREVIEW_LIMIT = 10;
+
+/** Estimasi tiba (menit) di kartu warung: siap bawaan + perjalanan perkiraan, dibulatkan ke atas. */
+export const etaMinutesOf = (distanceM: number, prepMinutes: number): number =>
+  prepMinutes +
+  Math.max(1, Math.ceil(((Number(distanceM) * DETOUR_FACTOR) / 1000 / AVG_SPEED_KMH) * 60));
+
+/** Promo keranjang (persen / nominal) yang berlaku untuk satu warung → ringkasan "Diskon untukmu". */
+export function promoSummariesOf(
+  shopId: string,
+  livePromos: PromoRule[],
+): ShopPromoSummaryResponse[] {
+  return livePromos
+    .filter((p) => p.shopId === shopId && (p.type === 'PCT' || p.type === 'NOMINAL'))
+    .map((p) => ({
+      id: p.id,
+      title: p.title,
+      type: p.type as 'PCT' | 'NOMINAL',
+      percent: p.percent,
+      amount: p.amount,
+      maxDiscount: p.maxDiscount,
+      minSubtotal: p.minSubtotal,
+      scope: p.scope,
+      stackWithSpecialPrice: p.stackWithSpecialPrice,
+      endsAt: p.endsAt,
+    }));
+}
 
 /** Label promo di kartu warung (02), mis. "Diskon 20% menu pilihan". */
 export const promoTitleOf = (shopId: string, livePromos: PromoRule[]): string | null =>
@@ -517,10 +550,41 @@ export class ShopsService {
         Number(b.openState.isOpen) - Number(a.openState.isOpen) || a.distanceKm - b.distanceKm,
     );
     const start = (query.page - 1) * query.limit;
+    const page = items.slice(start, start + query.limit);
+    // Cuplikan menu hanya untuk warung di halaman ini (satu kueri).
+    const previews = await this.menuPreviews(
+      page.map((i) => i.id),
+      livePromos,
+      now,
+    );
+    for (const i of page) i.menuPreview = previews.get(i.id) ?? [];
     return {
-      ...paginate(items.slice(start, start + query.limit), items.length, query),
+      ...paginate(page, items.length, query),
       openCount: items.filter((i) => i.openState.isOpen).length,
     };
+  }
+
+  /** ≤ MENU_PREVIEW_LIMIT menu tersedia per warung (rekomendasi → urutan menu), dengan harga spesial. */
+  private async menuPreviews(
+    shopIds: string[],
+    livePromos: PromoRule[],
+    now: Date,
+  ): Promise<Map<string, MenuItemResponse[]>> {
+    const map = new Map<string, MenuItemResponse[]>();
+    if (!shopIds.length) return map;
+    const rows = await this.prisma.menuItem.findMany({
+      where: { shopId: { in: shopIds }, deletedAt: null, isAvailable: true },
+      include: { photo: true },
+      orderBy: [{ isRecommended: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+    const specials = this.specialPrices(livePromos, now);
+    for (const r of rows) {
+      const list = map.get(r.shopId) ?? [];
+      if (list.length >= MENU_PREVIEW_LIMIT) continue;
+      list.push(this.menuItemResponse(r, specials));
+      map.set(r.shopId, list);
+    }
+    return map;
   }
 
   async detail(
@@ -728,6 +792,9 @@ export class ShopsService {
       ),
       isFavorite: ctx.favorites.has(r.id),
       promoTitle: promoTitleOf(r.id, ctx.livePromos),
+      etaMinutes: etaMinutesOf(r.distance_m, r.default_prep_minutes),
+      promos: promoSummariesOf(r.id, ctx.livePromos),
+      menuPreview: [],
     };
   }
 
@@ -818,20 +885,7 @@ export class ShopsService {
       openState: this.stateOf(shop, shop.hours, ops.get(shopId), now),
       recommended: items.filter((i) => i.isRecommended),
       // "Diskon untukmu" (03/03b): promo keranjang warung yang sedang berlaku.
-      promos: promos
-        .filter((p) => p.type === 'PCT' || p.type === 'NOMINAL')
-        .map((p) => ({
-          id: p.id,
-          title: p.title,
-          type: p.type as 'PCT' | 'NOMINAL',
-          percent: p.percent,
-          amount: p.amount,
-          maxDiscount: p.maxDiscount,
-          minSubtotal: p.minSubtotal,
-          scope: p.scope,
-          stackWithSpecialPrice: p.stackWithSpecialPrice,
-          endsAt: p.endsAt,
-        })),
+      promos: promoSummariesOf(shopId, promos),
       menu,
       distanceKm: null,
       isFavorite: false,
