@@ -264,9 +264,10 @@ export class OrdersQueryService implements OnModuleInit {
 
   async toMerchant(rows: OrderWithItems[]): Promise<MerchantOrderResponse[]> {
     const delivered = rows.filter((r) => r.status === 'DELIVERED').map((r) => r.id);
-    const [couriers, customers, reviews] = await Promise.all([
+    const [couriers, customers, avatars, reviews] = await Promise.all([
       this.couriers(rows),
       this.names(rows.map((r) => r.customerId)),
+      this.users.avatarUrls(rows.map((r) => r.customerId)),
       // Ulasan hanya ada untuk pesanan selesai.
       delivered.length
         ? this.prisma.shopReview.findMany({
@@ -290,6 +291,7 @@ export class OrdersQueryService implements OnModuleInit {
         // "Serahkan ke kurir" baru muncul setelah ada kurir.
         actions: base.actions.filter((a) => a !== 'HAND_OVER' || o.courierId !== null),
         customerName: shortName(customers.get(o.customerId) ?? ''),
+        customerAvatarUrl: avatars.get(o.customerId) ?? null,
         subtotal: o.subtotal,
         itemDiscount: o.itemDiscount,
         commissionPct: o.commissionPct,

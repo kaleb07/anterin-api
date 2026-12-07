@@ -343,6 +343,12 @@ export class MerchantOrderResponse extends OrderBase {
   @ApiProperty({ description: 'Aksi yang bisa dilakukan peran ini sekarang (tombol FE)' })
   actions!: OrderAction[];
   @ApiProperty({ example: 'Laras W.' }) customerName!: string;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Foto profil pelanggan; null → inisial',
+  })
+  customerAvatarUrl!: string | null;
   @ApiProperty() subtotal!: number;
   @ApiProperty({ description: 'Diskon promo warung' }) itemDiscount!: number;
   @ApiProperty({ example: 10 }) commissionPct!: number;
