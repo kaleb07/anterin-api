@@ -9,6 +9,7 @@ import { ServiceAreasService } from '@/modules/service-areas/service-areas.servi
 import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { foodDeliveryFee } from './delivery-fee';
+import { inArea } from './promo-rules';
 import type { QuoteRequestDto, QuoteResponse } from './dto/quote.dto';
 import { PricingService } from './pricing.service';
 
@@ -74,7 +75,8 @@ export class QuoteService {
         : { ok: true, point: null, availability: pickupArea };
     const cartPromos = [
       ...shopPromos.filter((p) => p.type === 'PCT' || p.type === 'NOMINAL'),
-      ...platformPromos.filter((p) => p.type === 'DELIVERY_FEE'),
+      // Voucher ongkir mengikuti wilayah warung (tempat ongkir dihitung).
+      ...platformPromos.filter((p) => p.type === 'DELIVERY_FEE' && inArea(p, pickupArea.area?.id)),
     ];
     const itemPromos = shopPromos.filter((p) => p.type === 'ITEM_PRICE');
     const usage = await this.promoRules.usage(

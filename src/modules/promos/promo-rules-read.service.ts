@@ -26,6 +26,7 @@ export function toPromoRule(p: Promo & { items: PromoItem[] }): PromoRule {
     usedCount: p.usedCount,
     customerLimit: p.customerLimit,
     items: new Map(p.items.map((i) => [i.menuItemId, i.specialPrice])),
+    areaIds: p.areaIds,
   };
 }
 

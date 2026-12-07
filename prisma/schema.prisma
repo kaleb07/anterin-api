@@ -680,6 +680,8 @@ model Promo {
   quotaTotal            Int?               @map("quota_total")
   usedCount             Int                @default(0) @map("used_count")
   customerLimit         PromoCustomerLimit @default(UNLIMITED) @map("customer_limit")
+  /// Promo platform: wilayah (ServiceArea.id) tempat warung berada; kosong = semua wilayah.
+  areaIds               String[]           @default([]) @map("area_ids")
   createdById           String             @map("created_by_id")
   createdAt             DateTime           @default(now()) @map("created_at")
   updatedAt             DateTime           @updatedAt @map("updated_at")

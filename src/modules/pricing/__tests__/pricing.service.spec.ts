@@ -1,6 +1,6 @@
 import { foodDeliveryFee, parcelDeliveryFee } from '../delivery-fee';
 import type { CustomerUsage, PromoRule } from '../promo-rules';
-import { liveCheck } from '../promo-rules';
+import { inArea, liveCheck } from '../promo-rules';
 import { type CartLineInput, PricingService, type QuoteInput } from '../pricing.service';
 
 /** Waktu WIB → Date. 2026-11-27 = Jumat (isoDay 5). */
@@ -29,6 +29,7 @@ function promo(p: Partial<PromoRule> & Pick<PromoRule, 'type'>): PromoRule {
     usedCount: 0,
     customerLimit: 'UNLIMITED',
     items: new Map(),
+    areaIds: [],
     ...p,
   };
 }
@@ -429,6 +430,16 @@ describe('PricingService – potongan ongkir (promo platform) & pemilihan promo'
     expect(r.itemDiscount).toBe(329); // floor(999 × 33%)
     expect(Number.isInteger(r.total)).toBe(true);
     expect(r.total).toBeGreaterThanOrEqual(0);
+  });
+
+  it('voucher ongkir per wilayah: kosong = semua wilayah; warung tanpa wilayah → promo umum saja', () => {
+    const semua = promo({ type: 'DELIVERY_FEE', amount: 3_000 });
+    const coblong = promo({ type: 'DELIVERY_FEE', amount: 3_000, areaIds: ['coblong', 'dago'] });
+    expect(inArea(semua, 'sukajadi')).toBe(true);
+    expect(inArea(semua, null)).toBe(true);
+    expect(inArea(coblong, 'dago')).toBe(true);
+    expect(inArea(coblong, 'sukajadi')).toBe(false);
+    expect(inArea(coblong, null)).toBe(false);
   });
 
   it('liveCheck: batas waktu periode memakai WIB', () => {

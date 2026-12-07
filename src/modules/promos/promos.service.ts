@@ -15,7 +15,7 @@ import { toPromoRule } from './promo-rules-read.service';
 type PromoWithItems = Promo & {
   items: (PromoItem & { menuItem: { name: string; price: number } })[];
 };
-type ScheduleDto = Omit<UpsertDeliveryPromoDto, 'amount'>;
+type ScheduleDto = Omit<UpsertDeliveryPromoDto, 'amount' | 'areaIds'>;
 
 const MAX_PERIOD_DAYS = 366;
 
@@ -108,9 +108,10 @@ export class PromosService {
 
   async createPlatform(adminId: string, dto: UpsertDeliveryPromoDto): Promise<PromoResponse> {
     const data = this.scheduleData(dto, dto.publish ? 'ACTIVE' : 'DRAFT');
+    const areaIds = await this.validAreaIds(dto.areaIds);
     const promo = await this.prisma.$transaction(async (tx) => {
       const created = await tx.promo.create({
-        data: { ...data, type: 'DELIVERY_FEE', amount: dto.amount, createdById: adminId },
+        data: { ...data, type: 'DELIVERY_FEE', amount: dto.amount, areaIds, createdById: adminId },
       });
       await this.audit.record(
         {
@@ -134,10 +135,11 @@ export class PromosService {
   ): Promise<PromoResponse> {
     const existing = await this.platformPromo(id);
     const data = this.scheduleData(dto, existing.status);
+    const areaIds = await this.validAreaIds(dto.areaIds);
     await this.prisma.$transaction(async (tx) => {
       const updated = await tx.promo.update({
         where: { id },
-        data: { ...data, amount: dto.amount },
+        data: { ...data, amount: dto.amount, areaIds },
       });
       await this.audit.record(
         {
@@ -371,6 +373,17 @@ export class PromosService {
     };
   }
 
+  /** Wilayah promo ongkir harus ada (kosong = semua wilayah). */
+  private async validAreaIds(ids: string[] | undefined): Promise<string[]> {
+    const unique = [...new Set(ids ?? [])];
+    if (!unique.length) return [];
+    const found = await this.prisma.serviceArea.count({ where: { id: { in: unique } } });
+    if (found !== unique.length) {
+      throw this.invalid([{ field: 'areaIds', messages: ['Ada wilayah yang tidak ditemukan.'] }]);
+    }
+    return unique;
+  }
+
   private async ownedShopPromo(shopId: string, id: string): Promise<Promo> {
     const p = await this.prisma.promo.findFirst({ where: { id, shopId } });
     if (!p) throw new NotFoundException();
@@ -417,6 +430,7 @@ export class PromosService {
         price: i.menuItem.price,
         specialPrice: i.specialPrice,
       })),
+      areaIds: p.areaIds,
       isLiveNow: liveCheck(toPromoRule(p), new Date()) === null,
       createdAt: p.createdAt,
     };
@@ -432,6 +446,7 @@ export class PromosService {
       startsAt: p.startsAt.toISOString(),
       endsAt: p.endsAt.toISOString(),
       quotaTotal: p.quotaTotal,
+      areaIds: p.areaIds,
     };
   }
 

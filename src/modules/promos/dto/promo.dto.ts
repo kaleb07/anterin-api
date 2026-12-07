@@ -170,6 +170,17 @@ export class UpsertDeliveryPromoDto extends PromoScheduleDto {
   @Min(500)
   @Max(1_000_000)
   amount!: number;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Wilayah layanan (ServiceArea.id) tempat warung berada; kosong = semua wilayah',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ArrayUnique()
+  @IsString({ each: true })
+  areaIds?: string[];
 }
 
 export class SetPromoActiveDto {
@@ -206,6 +217,8 @@ export class PromoResponse {
   @ApiProperty({ description: '"dipakai 184/300×"' }) usedCount!: number;
   @ApiProperty({ enum: PromoCustomerLimit }) customerLimit!: PromoCustomerLimit;
   @ApiProperty({ type: [PromoItemResponse] }) items!: PromoItemResponse[];
+  @ApiProperty({ type: [String], description: 'Promo platform: wilayah; kosong = semua wilayah' })
+  areaIds!: string[];
   @ApiProperty({ description: 'Sedang berlaku saat ini (periode, hari, jam, kuota)' })
   isLiveNow!: boolean;
   @ApiProperty() createdAt!: Date;

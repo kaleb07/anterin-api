@@ -27,6 +27,16 @@ export interface PromoRule {
   customerLimit: 'UNLIMITED' | 'ONCE_PER_DAY' | 'ONCE_PER_PROMO';
   /** Menu pilihan (SELECTED) → itemId; ITEM_PRICE → harga spesial per itemId. */
   items: Map<string, number | null>;
+  /** Promo platform: wilayah layanan yang berlaku; kosong = semua wilayah. */
+  areaIds: string[];
+}
+
+/** Berlaku di wilayah warung? Kosong = semua wilayah; warung tanpa wilayah → hanya promo umum. */
+export function inArea(
+  rule: Pick<PromoRule, 'areaIds'>,
+  areaId: string | null | undefined,
+): boolean {
+  return rule.areaIds.length === 0 || (!!areaId && rule.areaIds.includes(areaId));
 }
 
 /** Pemakaian promo oleh pelanggan ini (dari PromoRedemption). */
