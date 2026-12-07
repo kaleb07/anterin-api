@@ -58,12 +58,23 @@ export class QuoteRequestDto {
     nullable: true,
     type: String,
     description:
-      'Kosong = pilih promo paling hemat otomatis; null = tanpa promo; id = promo pilihan',
+      'Voucher pesanan. Kosong = pilih paling hemat otomatis; null = tanpa voucher; id = pilihan',
   })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @IsString()
   promoId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description:
+      'Voucher ongkir. Kosong = pilih paling hemat otomatis; null = tanpa voucher; id = pilihan',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  deliveryPromoId?: string | null;
 }
 
 export class QuoteLineResponse {
@@ -91,6 +102,14 @@ export class QuotePromoResponse {
   @ApiProperty() shortfall!: number;
   @ApiProperty() itemDiscount!: number;
   @ApiProperty() deliveryDiscount!: number;
+  @ApiProperty({ nullable: true, type: Number }) percent!: number | null;
+  @ApiProperty({ nullable: true, type: Number }) amount!: number | null;
+  @ApiProperty({ nullable: true, type: Number }) maxDiscount!: number | null;
+  @ApiProperty() minSubtotal!: number;
+  @ApiProperty({ enum: ['ALL', 'SELECTED'] }) scope!: string;
+  @ApiProperty() stackWithSpecialPrice!: boolean;
+  @ApiProperty({ enum: ['UNLIMITED', 'ONCE_PER_DAY', 'ONCE_PER_PROMO'] }) customerLimit!: string;
+  @ApiProperty() endsAt!: Date;
 }
 
 export class QuoteDeliveryResponse {
@@ -139,7 +158,10 @@ export class QuoteResponse {
   @ApiProperty({ description: 'Total harga normal' }) originalSubtotal!: number;
   @ApiProperty({ description: '"Subtotal" (setelah harga spesial)' }) subtotal!: number;
   @ApiProperty({ type: [QuotePromoResponse] }) promos!: QuotePromoResponse[];
-  @ApiProperty({ nullable: true, type: String }) appliedPromoId!: string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'Voucher pesanan terpakai' })
+  appliedPromoId!: string | null;
+  @ApiProperty({ nullable: true, type: String, description: 'Voucher ongkir terpakai' })
+  appliedDeliveryPromoId!: string | null;
   @ApiProperty({ nullable: true, type: Object, description: 'Promo pilihan yang tidak berlaku' })
   rejectedPromo!: { promoId: string; reason: string; message: string } | null;
   @ApiProperty({ description: '"Promo · Diskon 10%"' }) itemDiscount!: number;

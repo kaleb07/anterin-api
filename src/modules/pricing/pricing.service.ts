@@ -27,8 +27,14 @@ export interface QuoteInput {
   usage: Map<string, CustomerUsage>;
   /** Ongkir sebelum potongan. */
   deliveryFee: number;
-  /** undefined = pilih otomatis yang paling hemat; null = tanpa promo; id = promo pilihan pelanggan. */
+  /**
+   * Voucher pesanan (PCT/NOMINAL): undefined = pilih otomatis yang paling hemat; null = tanpa
+   * voucher; id = pilihan pelanggan. Kompatibel lama: id DELIVERY_FEE di sini = voucher ongkir
+   * (bila `selectedDeliveryPromoId` kosong) dan tanpa voucher pesanan.
+   */
   selectedPromoId?: string | null;
+  /** Voucher ongkir (DELIVERY_FEE), aturan sama dengan `selectedPromoId`. */
+  selectedDeliveryPromoId?: string | null;
 }
 
 export interface QuoteLine {
@@ -55,6 +61,15 @@ export interface PromoOption {
   itemDiscount: number;
   /** Potongan ongkir (DELIVERY_FEE) bila dipakai. */
   deliveryDiscount: number;
+  /** Syarat voucher (untuk kartu & "Lihat detail" di keranjang). */
+  percent: number | null;
+  amount: number | null;
+  maxDiscount: number | null;
+  minSubtotal: number;
+  scope: PromoRule['scope'];
+  stackWithSpecialPrice: boolean;
+  customerLimit: PromoRule['customerLimit'];
+  endsAt: Date;
 }
 
 export interface QuoteResult {
@@ -64,8 +79,11 @@ export interface QuoteResult {
   /** Total setelah harga spesial — "Subtotal" di 04b. */
   subtotal: number;
   promos: PromoOption[];
+  /** Voucher pesanan (PCT/NOMINAL) yang terpakai. */
   appliedPromoId: string | null;
-  /** Promo yang dipilih pelanggan tapi tidak berlaku. */
+  /** Voucher ongkir (DELIVERY_FEE) yang terpakai. */
+  appliedDeliveryPromoId: string | null;
+  /** Promo yang dipilih pelanggan tapi tidak berlaku (voucher pesanan didahulukan). */
   rejectedPromo: {
     promoId: string;
     reason: IneligibleReason | 'NOT_FOUND';
@@ -82,7 +100,7 @@ export interface QuoteResult {
 /**
  * Mesin harga — MURNI (tanpa I/O, deterministik untuk input yang sama). Aturan:
  * 1. Harga spesial (ITEM_PRICE) otomatis terpasang di harga menu; bila ada beberapa, ambil termurah.
- * 2. Satu promo keranjang per pesanan (PCT / NOMINAL / DELIVERY_FEE).
+ * 2. Maksimal satu voucher pesanan (PCT / NOMINAL) + satu voucher ongkir (DELIVERY_FEE).
  * 3. Promo keranjang TIDAK ditumpuk dengan harga spesial, kecuali `stackWithSpecialPrice`:
  *    menu berharga spesial tidak ikut dasar perhitungan maupun minimum belanja.
  * 4. Semua angka integer rupiah; potongan dibulatkan ke bawah dan tidak melebihi dasarnya.
@@ -97,35 +115,53 @@ export class PricingService {
     const promos = input.cartPromos.map((p) => this.evaluate(p, lines, subtotal, input));
     const eligible = promos.filter((p) => p.eligible);
 
-    let applied: PromoOption | null = null;
-    let rejectedPromo: QuoteResult['rejectedPromo'] = null;
-    if (input.selectedPromoId === undefined) {
-      applied =
-        [...eligible].sort(
-          (a, b) => b.itemDiscount + b.deliveryDiscount - (a.itemDiscount + a.deliveryDiscount),
-        )[0] ?? null;
-    } else if (input.selectedPromoId !== null) {
-      const chosen = promos.find((p) => p.promoId === input.selectedPromoId);
-      if (chosen?.eligible) applied = chosen;
-      else {
-        rejectedPromo = chosen
-          ? { promoId: chosen.promoId, reason: chosen.reason!, message: chosen.message! }
-          : {
-              promoId: input.selectedPromoId,
-              reason: 'NOT_FOUND',
-              message: 'Promo tidak ditemukan.',
-            };
-      }
+    const isDelivery = (p: PromoOption) => p.type === 'DELIVERY_FEE';
+    let orderSel = input.selectedPromoId;
+    let deliverySel = input.selectedDeliveryPromoId;
+    // Klien lama mengirim satu promoId; bila itu voucher ongkir, perlakukan sebagai pilihan ongkir.
+    const legacyDelivery = promos.find((p) => p.promoId === orderSel && isDelivery(p));
+    if (legacyDelivery && deliverySel === undefined) {
+      deliverySel = legacyDelivery.promoId;
+      orderSel = null;
     }
 
+    const rejections: NonNullable<QuoteResult['rejectedPromo']>[] = [];
+    const pick = (
+      sel: string | null | undefined,
+      inSlot: (p: PromoOption) => boolean,
+    ): PromoOption | null => {
+      if (sel === null) return null;
+      if (sel === undefined) {
+        return (
+          eligible
+            .filter(inSlot)
+            .sort(
+              (a, b) => b.itemDiscount + b.deliveryDiscount - (a.itemDiscount + a.deliveryDiscount),
+            )[0] ?? null
+        );
+      }
+      const chosen = promos.find((p) => p.promoId === sel && inSlot(p));
+      if (chosen?.eligible) return chosen;
+      rejections.push(
+        chosen
+          ? { promoId: chosen.promoId, reason: chosen.reason!, message: chosen.message! }
+          : { promoId: sel, reason: 'NOT_FOUND', message: 'Promo tidak ditemukan.' },
+      );
+      return null;
+    };
+    const applied = pick(orderSel, (p) => !isDelivery(p));
+    const appliedDelivery = pick(deliverySel, isDelivery);
+    const rejectedPromo = rejections[0] ?? null;
+
     const itemDiscount = applied?.itemDiscount ?? 0;
-    const deliveryDiscount = applied?.deliveryDiscount ?? 0;
+    const deliveryDiscount = appliedDelivery?.deliveryDiscount ?? 0;
     return {
       lines,
       originalSubtotal,
       subtotal,
       promos,
       appliedPromoId: applied?.promoId ?? null,
+      appliedDeliveryPromoId: appliedDelivery?.promoId ?? null,
       rejectedPromo,
       itemDiscount,
       deliveryFee: input.deliveryFee,
@@ -182,6 +218,14 @@ export class PricingService {
       shortfall: extra.shortfall ?? 0,
       itemDiscount: extra.itemDiscount ?? 0,
       deliveryDiscount: extra.deliveryDiscount ?? 0,
+      percent: promo.percent,
+      amount: promo.amount,
+      maxDiscount: promo.maxDiscount,
+      minSubtotal: promo.minSubtotal,
+      scope: promo.scope,
+      stackWithSpecialPrice: promo.stackWithSpecialPrice,
+      customerLimit: promo.customerLimit,
+      endsAt: promo.endsAt,
     });
 
     const live = liveCheck(promo, input.at, input.usage.get(promo.id));

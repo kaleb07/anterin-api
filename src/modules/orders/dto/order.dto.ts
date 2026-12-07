@@ -61,12 +61,23 @@ export class CheckoutDto {
   @ApiPropertyOptional({
     nullable: true,
     type: String,
-    description: 'Sama seperti quote: kosong = promo terhemat, null = tanpa promo, id = pilihan',
+    description:
+      'Voucher pesanan, sama seperti quote: kosong = terhemat, null = tanpa voucher, id = pilihan',
   })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
   @IsString()
   promoId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description: 'Voucher ongkir: kosong = terhemat, null = tanpa voucher, id = pilihan',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  deliveryPromoId?: string | null;
 
   @ApiProperty({
     example: 51000,
@@ -294,6 +305,8 @@ export class OrderPaymentResponse {
   @ApiProperty({ description: '"Subtotal" (setelah harga spesial)' }) subtotal!: number;
   @ApiProperty() itemDiscount!: number;
   @ApiProperty({ nullable: true, type: String, example: 'Diskon 10%' }) promoTitle!: string | null;
+  @ApiProperty({ nullable: true, type: String, example: 'Gratis ongkir' })
+  deliveryPromoTitle!: string | null;
   @ApiProperty() deliveryFee!: number;
   @ApiProperty() deliveryDiscount!: number;
   @ApiProperty({ example: 51000 }) total!: number;

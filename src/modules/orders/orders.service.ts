@@ -111,6 +111,7 @@ export class OrdersService {
         items: dto.items.map((i) => ({ menuItemId: i.menuItemId, qty: i.qty })),
         addressId: dto.addressId,
         promoId: dto.promoId,
+        deliveryPromoId: dto.deliveryPromoId,
       },
       at,
     );
@@ -140,6 +141,7 @@ export class OrdersService {
         HttpStatus.CONFLICT,
         {
           reason: quote.rejectedPromo.reason,
+          promoId: quote.rejectedPromo.promoId,
         },
       );
     }
@@ -177,6 +179,8 @@ export class OrdersService {
 
     const notes = new Map(dto.items.map((i) => [i.menuItemId, i.note ?? null]));
     const appliedPromo = quote.promos.find((p) => p.promoId === quote.appliedPromoId) ?? null;
+    const appliedDeliveryPromo =
+      quote.promos.find((p) => p.promoId === quote.appliedDeliveryPromoId) ?? null;
     const courierNote = [address.note, dto.courierNote].filter(Boolean).join(' · ') || null;
 
     const order = await this.prisma.$transaction(async (tx) => {
@@ -208,6 +212,8 @@ export class OrdersService {
           total: quote.total,
           promoId: appliedPromo?.promoId ?? null,
           promoTitle: appliedPromo?.title ?? null,
+          deliveryPromoId: appliedDeliveryPromo?.promoId ?? null,
+          deliveryPromoTitle: appliedDeliveryPromo?.title ?? null,
           distanceMeters: quote.delivery.distanceMeters,
           travelMinutes: quote.delivery.durationMin,
           commissionPct: fees.merchantCommissionPct,
@@ -240,13 +246,12 @@ export class OrdersService {
         },
       });
 
-      // Pemakaian promo: promo keranjang + setiap harga spesial yang terpakai (kuota & batas pelanggan).
+      // Pemakaian promo: voucher pesanan + voucher ongkir + setiap harga spesial yang terpakai
+      // (kuota & batas pelanggan).
       const redemptions = new Map<string, number>();
-      if (appliedPromo)
-        redemptions.set(
-          appliedPromo.promoId,
-          appliedPromo.itemDiscount + appliedPromo.deliveryDiscount,
-        );
+      if (appliedPromo) redemptions.set(appliedPromo.promoId, appliedPromo.itemDiscount);
+      if (appliedDeliveryPromo)
+        redemptions.set(appliedDeliveryPromo.promoId, appliedDeliveryPromo.deliveryDiscount);
       for (const l of quote.lines) {
         if (!l.specialPromoId) continue;
         redemptions.set(

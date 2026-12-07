@@ -179,6 +179,7 @@ export class OrdersQueryService implements OnModuleInit {
         subtotal: o.subtotal,
         itemDiscount: o.itemDiscount,
         promoTitle: o.promoTitle,
+        deliveryPromoTitle: o.deliveryPromoTitle,
         deliveryFee: o.deliveryFee,
         deliveryDiscount: o.deliveryDiscount,
         total: o.total,

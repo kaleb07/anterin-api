@@ -994,17 +994,20 @@ model Order {
   shopNote        String? @map("shop_note")
 
   // Uang (integer rupiah), dihitung ulang server saat checkout.
-  originalSubtotal Int     @map("original_subtotal")
+  originalSubtotal   Int     @map("original_subtotal")
   /// Setelah harga spesial.
-  subtotal         Int
-  itemDiscount     Int     @default(0) @map("item_discount")
-  deliveryFee      Int     @map("delivery_fee")
-  deliveryDiscount Int     @default(0) @map("delivery_discount")
-  total            Int
-  promoId          String? @map("promo_id")
-  promoTitle       String? @map("promo_title")
-  distanceMeters   Int     @map("distance_meters")
-  travelMinutes    Int     @map("travel_minutes")
+  subtotal           Int
+  itemDiscount       Int     @default(0) @map("item_discount")
+  deliveryFee        Int     @map("delivery_fee")
+  deliveryDiscount   Int     @default(0) @map("delivery_discount")
+  total              Int
+  promoId            String? @map("promo_id")
+  promoTitle         String? @map("promo_title")
+  /// Voucher ongkir (DELIVERY_FEE) — bisa dipakai bersama voucher pesanan (promoId).
+  deliveryPromoId    String? @map("delivery_promo_id")
+  deliveryPromoTitle String? @map("delivery_promo_title")
+  distanceMeters     Int     @map("distance_meters")
+  travelMinutes      Int     @map("travel_minutes")
 
   // Pembagian hasil (dibekukan saat checkout; dibayarkan saat DELIVERED).
   commissionPct   Int @map("commission_pct")

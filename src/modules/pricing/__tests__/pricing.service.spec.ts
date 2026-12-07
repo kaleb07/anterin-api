@@ -349,23 +349,64 @@ describe('PricingService – potongan ongkir (promo platform) & pemilihan promo'
     ).toBe(6_000);
   });
 
-  it('satu promo per pesanan: otomatis pilih yang paling hemat', () => {
+  it('1 voucher ongkir + 1 voucher pesanan: otomatis pilih yang paling hemat per jenis', () => {
     const ongkir = promo({ type: 'DELIVERY_FEE', amount: 3_000 });
+    const ongkirBesar = promo({ type: 'DELIVERY_FEE', amount: 5_000 });
     const pct = promo({ type: 'PCT', percent: 10, maxDiscount: 10_000 });
-    const r = quote({ cartPromos: [ongkir, pct] });
-    expect(r.appliedPromoId).toBe(pct.id);
-    expect(r).toMatchObject({ itemDiscount: 5_000, deliveryDiscount: 0, total: 51_000 });
+    const nominal = promo({ type: 'NOMINAL', amount: 2_000 });
+    const r = quote({ cartPromos: [ongkir, pct, ongkirBesar, nominal] });
+    expect(r).toMatchObject({
+      appliedPromoId: pct.id,
+      appliedDeliveryPromoId: ongkirBesar.id,
+      itemDiscount: 5_000,
+      deliveryDiscount: 5_000,
+      total: 50_000 - 5_000 + 6_000 - 5_000,
+    });
   });
 
-  it('pelanggan memilih promo lain ("ketuk untuk ganti")', () => {
+  it('pelanggan memilih voucher per jenis ("ketuk untuk ganti")', () => {
+    const ongkir = promo({ type: 'DELIVERY_FEE', amount: 3_000 });
+    const ongkirBesar = promo({ type: 'DELIVERY_FEE', amount: 5_000 });
+    const pct = promo({ type: 'PCT', percent: 10 });
+    const r = quote({
+      cartPromos: [ongkir, ongkirBesar, pct],
+      selectedPromoId: null,
+      selectedDeliveryPromoId: ongkir.id,
+    });
+    expect(r).toMatchObject({
+      appliedPromoId: null,
+      appliedDeliveryPromoId: ongkir.id,
+      itemDiscount: 0,
+      deliveryDiscount: 3_000,
+    });
+    const tanpaOngkir = quote({ cartPromos: [ongkir, pct], selectedDeliveryPromoId: null });
+    expect(tanpaOngkir).toMatchObject({
+      appliedPromoId: pct.id,
+      appliedDeliveryPromoId: null,
+      deliveryDiscount: 0,
+    });
+  });
+
+  it('kompatibel klien lama: id voucher ongkir di promoId = voucher ongkir saja', () => {
     const ongkir = promo({ type: 'DELIVERY_FEE', amount: 3_000 });
     const pct = promo({ type: 'PCT', percent: 10 });
     const r = quote({ cartPromos: [ongkir, pct], selectedPromoId: ongkir.id });
     expect(r).toMatchObject({
-      appliedPromoId: ongkir.id,
+      appliedPromoId: null,
+      appliedDeliveryPromoId: ongkir.id,
       itemDiscount: 0,
       deliveryDiscount: 3_000,
+      rejectedPromo: null,
     });
+  });
+
+  it('voucher salah jenis di slotnya ditolak (NOT_FOUND)', () => {
+    const ongkir = promo({ type: 'DELIVERY_FEE', amount: 3_000 });
+    const pct = promo({ type: 'PCT', percent: 10 });
+    const r = quote({ cartPromos: [ongkir, pct], selectedDeliveryPromoId: pct.id });
+    expect(r.appliedDeliveryPromoId).toBeNull();
+    expect(r.appliedPromoId).toBe(pct.id);
+    expect(r.rejectedPromo).toMatchObject({ promoId: pct.id, reason: 'NOT_FOUND' });
   });
 
   it('tanpa promo (null) & promo pilihan yang tidak berlaku', () => {

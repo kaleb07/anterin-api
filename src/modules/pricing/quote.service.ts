@@ -97,6 +97,7 @@ export class QuoteService {
       usage,
       deliveryFee,
       selectedPromoId: dto.promoId,
+      selectedDeliveryPromoId: dto.deliveryPromoId,
     });
 
     return {
@@ -107,6 +108,7 @@ export class QuoteService {
       subtotal: result.subtotal,
       promos: result.promos,
       appliedPromoId: result.appliedPromoId,
+      appliedDeliveryPromoId: result.appliedDeliveryPromoId,
       rejectedPromo: result.rejectedPromo,
       itemDiscount: result.itemDiscount,
       delivery: {
