@@ -33,6 +33,7 @@ interface Quote {
     shortfall: number;
   }[];
   appliedPromoId: string | null;
+  appliedDeliveryPromoId: string | null;
   rejectedPromo: { promoId: string; reason: string } | null;
   itemDiscount: number;
   delivery: { distanceMeters: number; fee: number; discount: number; estimated: boolean };
@@ -285,6 +286,7 @@ describe('Promo & harga (e2e)', () => {
         message: 'Belanja Rp34.000 lagi untuk memakai promo ini.',
       });
       expect(q.appliedPromoId).toBeNull();
+      expect(q.appliedDeliveryPromoId).toBeNull();
       // Ongkir dari jarak (tanpa Google key di test → estimasi)
       expect(q.delivery.estimated).toBe(true);
       expect(q.delivery.fee).toBe(
@@ -316,7 +318,8 @@ describe('Promo & harga (e2e)', () => {
       await http().get('/api/v1/admin/promos').set('Authorization', merchant.token).expect(403);
 
       const q = await quote();
-      expect(q.appliedPromoId).toBe(ongkir);
+      expect(q.appliedPromoId).toBeNull();
+      expect(q.appliedDeliveryPromoId).toBe(ongkir);
       expect(q.delivery.discount).toBe(Math.min(3_000, q.delivery.fee));
       expect(q.total).toBe(42_000 + q.delivery.fee - q.delivery.discount);
 
@@ -326,7 +329,7 @@ describe('Promo & harga (e2e)', () => {
       expect(audit.map((a) => a.action)).toEqual(['promo.create']);
     });
 
-    it('harga spesial dimatikan → promo 10% berlaku & dipilih karena paling hemat', async () => {
+    it('harga spesial dimatikan → promo 10% dan potongan ongkir dipakai otomatis', async () => {
       await http()
         .patch(`/api/v1/merchant/promos/${special}/active`)
         .set('Authorization', merchant.token)
@@ -335,12 +338,26 @@ describe('Promo & harga (e2e)', () => {
       const q = await quote();
       expect(q.subtotal).toBe(50_000);
       expect(q.appliedPromoId).toBe(pct);
+      expect(q.appliedDeliveryPromoId).toBe(ongkir);
       expect(q.itemDiscount).toBe(5_000);
-      expect(q.total).toBe(50_000 - 5_000 + q.delivery.fee);
+      expect(q.delivery.discount).toBe(Math.min(3_000, q.delivery.fee));
+      expect(q.total).toBe(50_000 - 5_000 + q.delivery.fee - q.delivery.discount);
 
-      // Pelanggan memilih potongan ongkir / tanpa promo
-      expect((await quote({ promoId: ongkir })).appliedPromoId).toBe(ongkir);
-      expect((await quote({ promoId: null })).appliedPromoId).toBeNull();
+      const ongkirOnly = await quote({ promoId: null, deliveryPromoId: ongkir });
+      expect(ongkirOnly).toMatchObject({ appliedPromoId: null, appliedDeliveryPromoId: ongkir });
+
+      // Klien lama masih bisa memilih voucher ongkir lewat promoId.
+      const legacy = await quote({ promoId: ongkir });
+      expect(legacy).toMatchObject({ appliedPromoId: null, appliedDeliveryPromoId: ongkir });
+
+      const noPromo = await quote({ promoId: null, deliveryPromoId: null });
+      expect(noPromo).toMatchObject({
+        appliedPromoId: null,
+        appliedDeliveryPromoId: null,
+        itemDiscount: 0,
+        delivery: { discount: 0 },
+        total: 50_000 + noPromo.delivery.fee,
+      });
     });
 
     it('AC: kuota habis & batas per pelanggan', async () => {
