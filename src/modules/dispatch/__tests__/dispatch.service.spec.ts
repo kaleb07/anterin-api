@@ -10,7 +10,13 @@ import type { ParcelsService } from '@/modules/parcels/parcels.service';
 import type { SettingsService } from '@/modules/settings/settings.service';
 import type { ShopsService } from '@/modules/shops/shops.service';
 import type { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
-import { type DispatchJobData, DispatchService, restartsSearch } from '../dispatch.service';
+import {
+  type DispatchJobData,
+  DispatchService,
+  inWave,
+  nextWave,
+  restartsSearch,
+} from '../dispatch.service';
 
 const NOW = new Date('2026-12-02T05:00:00Z');
 const OFFER = {
@@ -31,12 +37,15 @@ function setup(online = true) {
   const prisma = {
     dispatchOffer: {
       findFirst: jest.fn().mockResolvedValue(OFFER),
+      findMany: jest.fn().mockResolvedValue([OFFER]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      count: jest.fn().mockResolvedValue(0),
     },
   };
   const presence = { isOnline: jest.fn().mockResolvedValue(online) };
   const orders = { assignCourier: jest.fn().mockResolvedValue({}) };
   const ordersQuery = {
+    busyCourierIds: jest.fn().mockResolvedValue(new Set<string>()),
     getById: jest.fn().mockResolvedValue({
       id: 'o1',
       code: 'ANT-5',
@@ -58,6 +67,7 @@ function setup(online = true) {
     }),
   };
   const parcelsQuery = {
+    busyCourierIds: jest.fn().mockResolvedValue(new Set<string>()),
     byIds: jest.fn().mockResolvedValue([
       {
         id: 'p1',
@@ -90,10 +100,11 @@ function setup(online = true) {
       location: { lat: -6.89, lng: 107.62 },
     }),
   };
+  const realtime = { toUser: jest.fn() };
   const svc = new DispatchService(
     prisma as unknown as PrismaService,
     presence as unknown as CourierPresenceService,
-    { toUser: jest.fn() } as unknown as RealtimeService,
+    realtime as unknown as RealtimeService,
     {} as WorkAreasService,
     orders as unknown as OrdersService,
     ordersQuery as unknown as OrdersQueryService,
@@ -103,7 +114,14 @@ function setup(online = true) {
     {} as SettingsService,
     { add: jest.fn() } as unknown as Queue<DispatchJobData>,
   );
-  return { svc, prisma, orders, queue: (svc as unknown as { queue: { add: jest.Mock } }).queue };
+  return {
+    svc,
+    prisma,
+    orders,
+    ordersQuery,
+    realtime,
+    queue: (svc as unknown as { queue: { add: jest.Mock } }).queue,
+  };
 }
 
 describe('DispatchService', () => {
@@ -146,11 +164,9 @@ describe('DispatchService', () => {
 
   it('kartu tawaran kiriman: ukuran, berat, isi paket (tanpa `items`)', async () => {
     const t = setup();
-    t.prisma.dispatchOffer.findFirst.mockResolvedValue({
-      ...OFFER,
-      jobType: 'PARCEL',
-      jobId: 'p1',
-    });
+    t.prisma.dispatchOffer.findMany.mockResolvedValue([
+      { ...OFFER, jobType: 'PARCEL', jobId: 'p1' },
+    ]);
     const offer = await t.svc.current('k1', NOW);
     expect(offer).toMatchObject({
       type: 'PARCEL',
@@ -259,8 +275,8 @@ describe('Dispatch – pencarian ulang tanpa kurir lama', () => {
     '%s: kurir yang dilepas admin dilewati walau paling dekat',
     async (type) => {
       const t = searchSetup(type);
-      const offer = await t.svc.search(type, type === 'FOOD' ? 'o1' : 'p1', NOW);
-      expect(offer).toMatchObject({ courierId: 'k2' });
+      const offers = await t.svc.search(type, type === 'FOOD' ? 'o1' : 'p1', NOW);
+      expect(offers).toEqual([expect.objectContaining({ courierId: 'k2' })]);
       expect(t.create).toHaveBeenCalledTimes(1);
       expect(t.workAreas.eligibleForPickup.mock.calls[0][0]).toEqual([
         { id: 'k2', distanceMeters: 900 },
@@ -271,12 +287,193 @@ describe('Dispatch – pencarian ulang tanpa kurir lama', () => {
   it('hanya kurir lama yang ada di sekitar → tidak ada tawaran, pencarian dijadwal ulang', async () => {
     const t = searchSetup('FOOD');
     t.presence.nearby.mockResolvedValue([{ id: 'k1', distanceMeters: 100 }]);
-    await expect(t.svc.search('FOOD', 'o1', NOW)).resolves.toBeNull();
+    await expect(t.svc.search('FOOD', 'o1', NOW)).resolves.toEqual([]);
     expect(t.create).not.toHaveBeenCalled();
     expect(t.queue.add).toHaveBeenCalledWith(
       'search',
       { type: 'FOOD', id: 'o1' },
       expect.objectContaining({ delay: expect.any(Number) as number }),
     );
+  });
+
+  describe('rebutan bergelombang', () => {
+    const COURIERS = [
+      { id: 'k2', distanceMeters: 900 },
+      { id: 'k3', distanceMeters: 1_800 },
+      { id: 'k4', distanceMeters: 4_200 },
+      { id: 'k5', distanceMeters: 5_900 },
+    ];
+    function waveSetup(lastWave: number | null) {
+      const t = searchSetup('FOOD');
+      t.presence.nearby.mockResolvedValue(COURIERS);
+      const dispatchOffer = t.prisma.dispatchOffer as unknown as Record<string, jest.Mock>;
+      dispatchOffer.findFirst.mockResolvedValue(lastWave ? { wave: lastWave } : null);
+      Object.assign(t.prisma, {
+        orderEvent: { findMany: jest.fn().mockResolvedValue([]) },
+      });
+      return t;
+    }
+    const offered = (t: ReturnType<typeof waveSetup>) =>
+      t.create.mock.calls.map((c) => [c[0].data.courierId, c[0].data.wave]);
+
+    it('nextWave & inWave: 1 → 2 → gabungan terus; gelombang 2 = di luar 2 km', () => {
+      expect([null, 1, 2, 3].map((w) => nextWave(w))).toEqual([1, 2, 3, 3]);
+      expect(inWave(1, 2_000)).toBe(true);
+      expect(inWave(1, 2_001)).toBe(false);
+      expect(inWave(2, 2_001)).toBe(true);
+      expect(inWave(2, 900)).toBe(false);
+      expect(inWave(3, 900) && inWave(3, 5_900)).toBe(true);
+    });
+
+    it('gelombang 1: semua kurir ≤ 2 km ditawari sekaligus, satu timeout gelombang', async () => {
+      const t = waveSetup(null);
+      const offers = await t.svc.search('FOOD', 'o1', NOW);
+      expect(offers).toHaveLength(2);
+      expect(offered(t)).toEqual([
+        ['k2', 1],
+        ['k3', 1],
+      ]);
+      expect(t.realtime.toUser).toHaveBeenCalledWith('k2', 'offer', expect.anything());
+      expect(t.realtime.toUser).toHaveBeenCalledWith('k3', 'offer', expect.anything());
+      expect(t.queue.add).toHaveBeenCalledTimes(1);
+      expect(t.queue.add).toHaveBeenCalledWith(
+        'round-timeout',
+        { type: 'FOOD', id: 'o1' },
+        expect.objectContaining({ delay: 20_250 }),
+      );
+    });
+
+    it('gelombang 2 (diperluas): hanya kurir 2–6 km', async () => {
+      const t = waveSetup(1);
+      await t.svc.search('FOOD', 'o1', NOW);
+      expect(offered(t)).toEqual([
+        ['k4', 2],
+        ['k5', 2],
+      ]);
+    });
+
+    it('setelah gelombang 2: gabungan gelombang 1 + 2, diulang', async () => {
+      for (const last of [2, 3]) {
+        const t = waveSetup(last);
+        await t.svc.search('FOOD', 'o1', NOW);
+        expect(offered(t)).toEqual([
+          ['k2', 3],
+          ['k3', 3],
+          ['k4', 3],
+          ['k5', 3],
+        ]);
+      }
+    });
+
+    it('gelombang 1 kosong → langsung gelombang 2 (tanpa menunggu)', async () => {
+      const t = waveSetup(null);
+      t.presence.nearby.mockResolvedValue([{ id: 'k4', distanceMeters: 4_200 }]);
+      await t.svc.search('FOOD', 'o1', NOW);
+      expect(offered(t)).toEqual([['k4', 2]]);
+    });
+
+    it('gelombang masih berjalan → tidak ada tawaran baru', async () => {
+      const t = waveSetup(1);
+      const dispatchOffer = t.prisma.dispatchOffer as unknown as Record<string, jest.Mock>;
+      dispatchOffer.findMany.mockResolvedValueOnce([
+        { id: 'of1', courierId: 'k2', expiresAt: new Date(NOW.getTime() + 5_000) },
+      ]);
+      await expect(t.svc.search('FOOD', 'o1', NOW)).resolves.toEqual([]);
+      expect(t.create).not.toHaveBeenCalled();
+    });
+
+    it('kurir yang menekan "Tolak" tidak ditawari lagi di gelombang gabungan', async () => {
+      const t = waveSetup(2);
+      const dispatchOffer = t.prisma.dispatchOffer as unknown as Record<string, jest.Mock>;
+      dispatchOffer.findMany
+        .mockResolvedValueOnce([]) // tawaran terbuka
+        .mockResolvedValueOnce([{ courierId: 'k3' }]); // yang menolak
+      await t.svc.search('FOOD', 'o1', NOW);
+      expect(offered(t).map(([id]) => id)).toEqual(['k2', 'k4', 'k5']);
+    });
+  });
+});
+
+describe('Dispatch – jawaban rebutan', () => {
+  it('kurir yang sedang mengantar tidak bisa menerima tawaran lain', async () => {
+    const t = setup();
+    t.ordersQuery.busyCourierIds.mockResolvedValue(new Set(['k1']));
+    const err = await t.svc.accept('k1', 'offer1', NOW).catch((e: unknown) => e);
+    expect((err as AppException).code).toBe('COURIER_HAS_ACTIVE_JOB');
+    expect(t.prisma.dispatchOffer.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('kalah cepat (order sudah diambil) → 409 OFFER_UNAVAILABLE', async () => {
+    const t = setup();
+    Object.assign(t.prisma.dispatchOffer, { update: jest.fn().mockResolvedValue({}) });
+    t.orders.assignCourier.mockRejectedValue(new Error('sudah ada kurir'));
+    const err = await t.svc.accept('k1', 'offer1', NOW).catch((e: unknown) => e);
+    expect((err as AppException).code).toBe('OFFER_UNAVAILABLE');
+    expect(t.queue.add).not.toHaveBeenCalled();
+  });
+
+  it('tolak: gelombang lanjut hanya bila tidak ada kurir lain yang masih memegang tawaran', async () => {
+    const t = setup();
+    t.prisma.dispatchOffer.count.mockResolvedValue(2);
+    await t.svc.decline('k1', 'offer1', NOW);
+    expect(t.queue.add).not.toHaveBeenCalled();
+
+    t.prisma.dispatchOffer.count.mockResolvedValue(0);
+    await t.svc.decline('k1', 'offer1', NOW);
+    expect(t.queue.add).toHaveBeenCalledWith(
+      'search',
+      { type: 'FOOD', id: 'o1' },
+      expect.anything(),
+    );
+  });
+
+  it('kurir ditugaskan → tawaran kurir lain ditutup (TAKEN) & tawaran lain si pemenang (BUSY)', async () => {
+    const t = setup();
+    t.prisma.dispatchOffer.findMany
+      .mockResolvedValueOnce([
+        { id: 'of2', courierId: 'k2' },
+        { id: 'of3', courierId: 'k3' },
+      ])
+      .mockResolvedValueOnce([{ id: 'of9', courierId: 'k1' }]);
+    await t.svc.onJobStatus({
+      type: 'FOOD',
+      id: 'o1',
+      code: 'ANT-5',
+      status: 'COOKING',
+      prevStatus: 'COOKING',
+      courierId: 'k1',
+      customerId: 'c1',
+      courierAssigned: true,
+      at: NOW,
+    } as never);
+    expect(t.realtime.toUser).toHaveBeenCalledWith('k2', 'offer:closed', {
+      offerId: 'of2',
+      reason: 'TAKEN',
+    });
+    expect(t.realtime.toUser).toHaveBeenCalledWith('k3', 'offer:closed', {
+      offerId: 'of3',
+      reason: 'TAKEN',
+    });
+    expect(t.realtime.toUser).toHaveBeenCalledWith('k1', 'offer:closed', {
+      offerId: 'of9',
+      reason: 'BUSY',
+    });
+  });
+
+  it('daftar tawaran kurir: semua yang masih menunggu, tawaran pekerjaan yang tidak lagi dicari dibuang', async () => {
+    const t = setup();
+    t.prisma.dispatchOffer.findMany.mockResolvedValue([
+      OFFER,
+      { ...OFFER, id: 'offer2', jobType: 'PARCEL', jobId: 'p1' },
+      { ...OFFER, id: 'offer3', jobId: 'o-sudah-ada-kurir' },
+    ]);
+    const getById = (t.svc as unknown as { ordersQuery: { getById: jest.Mock } }).ordersQuery
+      .getById;
+    const base = (await getById()) as object;
+    getById.mockImplementation((id: string) =>
+      Promise.resolve(id === 'o1' ? base : { ...base, id, courierId: 'k9' }),
+    );
+    const list = await t.svc.list('k1', NOW);
+    expect(list.map((o) => o.offerId)).toEqual(['offer1', 'offer2']);
   });
 });

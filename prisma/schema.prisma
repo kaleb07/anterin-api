@@ -1369,6 +1369,9 @@ model DispatchOffer {
   courierId      String              @map("courier_id")
   status         DispatchOfferStatus @default(OFFERED)
   radiusKm       Int                 @map("radius_km")
+  /// Gelombang rebutan: 1 = radius dekat, 2 = radius diperluas, 3 = gabungan (diulang).
+  /// Satu tawaran terbuka per (pekerjaan, kurir) — indeks unik parsial di migrasi.
+  wave           Int                 @default(1)
   /// Jarak kurir → titik jemput saat ditawarkan.
   distanceMeters Int                 @map("distance_meters")
   offeredAt      DateTime            @default(now()) @map("offered_at")

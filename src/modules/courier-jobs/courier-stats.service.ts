@@ -76,13 +76,17 @@ export class CourierStatsService {
     };
   }
 
-  /** Tawaran 30 hari terakhir yang dijawab (terima/tolak) atau kedaluwarsa. */
+  /**
+   * Tawaran 30 hari terakhir yang DIJAWAB (terima/tolak). Dispatch rebutan menyiarkan order ke
+   * banyak kurir sekaligus, jadi tawaran yang dibiarkan habis / keburu diambil kurir lain tidak
+   * dihitung sebagai penolakan.
+   */
   private async offers(courierId: string, now: Date): Promise<{ accepted: number; total: number }> {
     const groups = await this.prisma.dispatchOffer.groupBy({
       by: ['status'],
       where: {
         courierId,
-        status: { in: ['ACCEPTED', 'DECLINED', 'EXPIRED'] },
+        status: { in: ['ACCEPTED', 'DECLINED'] },
         offeredAt: { gte: new Date(now.getTime() - ACCEPTANCE_WINDOW_MS) },
       },
       _count: true,

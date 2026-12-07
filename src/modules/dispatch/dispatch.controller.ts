@@ -32,12 +32,24 @@ import { DispatchService } from './dispatch.service';
 export class CourierOffersController {
   constructor(private readonly dispatch: DispatchService) {}
 
+  @Get()
+  @ApiOperation({
+    summary: 'Semua tawaran yang menunggu jawaban (K01 "Order masuk", rebutan)',
+    description:
+      'Satu kurir bisa memegang beberapa tawaran; yang paling cepat habis di depan. Tawaran baru ' +
+      'dikirim real-time lewat socket `offer`; `offer:closed` {offerId, reason: EXPIRED | TAKEN | ' +
+      'BUSY | UNAVAILABLE} saat tawaran ditutup.',
+  })
+  @ApiOkResponse({ type: [OfferResponse] })
+  list(@CurrentUser() u: AuthUser): Promise<OfferResponse[]> {
+    return this.dispatch.list(u.id);
+  }
+
   @Get('current')
   @UseInterceptors(JsonNullInterceptor)
   @ApiOperation({
-    summary: 'Tawaran yang sedang menunggu jawaban (K01 "Order baru")',
-    description:
-      'Tawaran baru juga dikirim real-time lewat socket event `offer`. JSON null bila tidak ada.',
+    summary: 'Satu tawaran yang paling cepat habis (klien lama)',
+    description: 'Pakai GET /courier/offers untuk semua tawaran. JSON null bila tidak ada.',
   })
   @ApiOkResponse({ type: OfferResponse })
   current(@CurrentUser() u: AuthUser): Promise<OfferResponse | null> {
@@ -47,7 +59,9 @@ export class CourierOffersController {
   @Post(':id/accept')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: '"Terima order" — 409 OFFER_EXPIRED / OFFER_UNAVAILABLE / COURIER_OFFLINE',
+    summary:
+      '"Terima order" (siapa cepat dia dapat) — 409 OFFER_EXPIRED / OFFER_UNAVAILABLE (diambil ' +
+      'kurir lain) / COURIER_OFFLINE / COURIER_HAS_ACTIVE_JOB',
   })
   @ApiOkResponse({ type: AcceptOfferResponse })
   accept(
@@ -59,7 +73,9 @@ export class CourierOffersController {
 
   @Post(':id/decline')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: '"Tolak" — order ditawarkan ke kurir berikutnya' })
+  @ApiOperation({
+    summary: '"Tolak" — kurir ini dilewati; semua kurir gelombang menolak → gelombang berikutnya',
+  })
   @ApiNoContentResponse()
   async decline(@CurrentUser() u: AuthUser, @Param('id', ParseCuidPipe) id: string): Promise<void> {
     await this.dispatch.decline(u.id, id);

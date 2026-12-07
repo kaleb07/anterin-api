@@ -648,7 +648,7 @@ describe('Kurir: tahap, riwayat, statistik & status (e2e)', () => {
         _count: true,
       }),
     ]);
-    // Tawaran: 2 diterima, 1 ditolak, 1 kedaluwarsa (dihitung) + 1 batal (tidak dihitung) → 50%.
+    // Tawaran: 2 diterima, 2 ditolak (dihitung) + kedaluwarsa & batal (rebutan: tidak dihitung) → 50%.
     const offer = (status: 'ACCEPTED' | 'DECLINED' | 'EXPIRED' | 'CANCELLED') => ({
       jobType: 'PARCEL' as const,
       jobId: `job-${randomUUID()}`,
@@ -664,6 +664,7 @@ describe('Kurir: tahap, riwayat, statistik & status (e2e)', () => {
       data: [
         offer('ACCEPTED'),
         offer('ACCEPTED'),
+        offer('DECLINED'),
         offer('DECLINED'),
         offer('EXPIRED'),
         offer('CANCELLED'),

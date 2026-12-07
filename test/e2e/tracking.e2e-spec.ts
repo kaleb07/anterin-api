@@ -217,7 +217,7 @@ describe('Dispatch & live tracking (e2e)', () => {
     let s: { token: string; id: string };
     let senderSocket: Socket;
 
-    it('tawaran ke kurir terdekat yang di wilayah kerjanya; tolak → kurir berikutnya; terima → ditugaskan', async () => {
+    it('rebutan: semua kurir ≤ 2 km di wilayah kerjanya ditawari sekaligus; tolak tidak memulai ulang; terima → ditugaskan, tawaran lain ditutup', async () => {
       s = await sender();
       [sa, sb, sc] = [await open(a.token), await open(b.token), await open(c.token)];
       await keepAlive();
@@ -225,6 +225,7 @@ describe('Dispatch & live tracking (e2e)', () => {
       const offersToC = collect<Offer>(sc, 'offer');
 
       const offerA = nextEvent<Offer>(sa, 'offer');
+      const offerB = nextEvent<Offer>(sb, 'offer');
       const created = await createParcel(s.token);
       parcelId = created.body.id as string;
 
@@ -255,6 +256,14 @@ describe('Dispatch & live tracking (e2e)', () => {
         parcel: { size: 'MEDIUM', sizeLabel: 'Sedang', weightKg: 2, goodsType: 'DOCUMENT' },
       });
       expect(oa).not.toHaveProperty('items');
+      // Gelombang 1 (≤ 2 km): B juga ditawari pada saat yang sama.
+      const ob = await offerB;
+      expect(ob.jobId).toBe(parcelId);
+      const list = await http()
+        .get('/api/v1/courier/offers')
+        .set('Authorization', a.token)
+        .expect(200);
+      expect((list.body as Offer[]).map((o) => o.offerId)).toEqual([oa.offerId]);
       const current = await http()
         .get('/api/v1/courier/offers/current')
         .set('Authorization', a.token)
@@ -267,13 +276,14 @@ describe('Dispatch & live tracking (e2e)', () => {
         .set('Authorization', b.token)
         .expect(404);
 
-      const offerB = nextEvent<Offer>(sb, 'offer');
+      // A menolak: B masih memegang tawaran → tidak ada gelombang baru.
       await http()
         .post(`/api/v1/courier/offers/${oa.offerId}/decline`)
         .set('Authorization', a.token)
         .expect(204);
-      const ob = await offerB;
-      expect(ob.jobId).toBe(parcelId);
+      expect(
+        await prisma().dispatchOffer.count({ where: { jobId: parcelId, status: 'OFFERED' } }),
+      ).toBe(1);
 
       const statusEvent = nextEvent<{ status: string; courierAssigned: boolean }>(
         senderSocket,
@@ -293,11 +303,11 @@ describe('Dispatch & live tracking (e2e)', () => {
       expect(parcel).toMatchObject({ status: 'ASSIGNED', courierId: b.userId });
       const offers = await prisma().dispatchOffer.findMany({
         where: { jobId: parcelId },
-        orderBy: { offeredAt: 'asc' },
+        orderBy: { status: 'asc' },
       });
-      expect(offers.map((o) => [o.courierId, o.status])).toEqual([
-        [a.userId, 'DECLINED'],
-        [b.userId, 'ACCEPTED'],
+      expect(offers.map((o) => [o.courierId, o.status, o.wave])).toEqual([
+        [b.userId, 'ACCEPTED', 1],
+        [a.userId, 'DECLINED', 1],
       ]);
       expect(offersToC).toEqual([]); // di luar wilayah kerja → tidak pernah ditawari
       await http()
@@ -453,15 +463,16 @@ describe('Dispatch & live tracking (e2e)', () => {
       spy.mockRestore();
     });
 
-    it('timeout 20 dtk → kurir berikutnya; tidak ada kandidat lain → tetap mencari', async () => {
+    it('gelombang habis tanpa jawaban → diperluas (kosong, dilewati) → gabungan: kurir yang sama ditawari lagi; pesanan batal → tawaran ditutup', async () => {
       const s2 = await sender();
       await keepAlive();
       const offerA = nextEvent<Offer>(sa, 'offer');
       const created = await createParcel(s2.token);
-      const oa = await offerA; // B sibuk, C di luar wilayah → A
+      const oa = await offerA; // B sibuk, C di luar wilayah → hanya A (gelombang 1)
       expect(oa.jobId).toBe(created.body.id);
 
       const closed = nextEvent<{ offerId: string; reason: string }>(sa, 'offer:closed');
+      const again = nextEvent<Offer>(sa, 'offer', (o) => o.offerId !== oa.offerId);
       await prisma().dispatchOffer.update({
         where: { id: oa.offerId },
         data: { expiresAt: new Date(Date.now() - 1) },
@@ -473,20 +484,25 @@ describe('Dispatch & live tracking (e2e)', () => {
         .set('Authorization', a.token)
         .expect(409);
 
-      await sleep(500);
-      expect(
-        await prisma().dispatchOffer.count({
-          where: { jobId: created.body.id, status: 'OFFERED' },
-        }),
-      ).toBe(0);
-      expect(
-        (await prisma().parcel.findUniqueOrThrow({ where: { id: created.body.id } })).status,
-      ).toBe('SEARCHING_COURIER');
+      // Gelombang 2 (2–6 km) tidak punya kandidat → langsung gabungan: A ditawari lagi.
+      const oa2 = await again;
+      expect(oa2.jobId).toBe(created.body.id);
+      const reoffer = await prisma().dispatchOffer.findUniqueOrThrow({
+        where: { id: oa2.offerId },
+      });
+      expect(reoffer).toMatchObject({ courierId: a.userId, status: 'OFFERED', wave: 3 });
+
+      const closedOnCancel = nextEvent<{ offerId: string; reason: string }>(
+        sa,
+        'offer:closed',
+        (e) => e.offerId === oa2.offerId,
+      );
       await http()
         .post(`/api/v1/parcels/${created.body.id}/cancel`)
         .set('Authorization', s2.token)
         .send({ reason: 'COURIER_TOO_LONG' })
         .expect(200);
+      expect(await closedOnCancel).toEqual({ offerId: oa2.offerId, reason: 'UNAVAILABLE' });
     });
   });
 
