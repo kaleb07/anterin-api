@@ -714,6 +714,8 @@ export class ParcelsService {
       distanceKm: Math.round(route.distanceMeters / 100) / 10,
       durationMin: Math.max(1, Math.round(route.durationSec / 60)),
       estimated: route.source === 'ESTIMATE',
+      // Jalur jemput → antar untuk peta konfirmasi (rute yang sama dengan dasar ongkir).
+      polyline: route.polyline,
     };
   }
 

@@ -208,6 +208,12 @@ export class ParcelQuoteResponse {
   @ApiProperty({ example: 6.2 }) distanceKm!: number;
   @ApiProperty({ description: 'Estimasi perjalanan (menit)' }) durationMin!: number;
   @ApiProperty({ description: 'true = jarak estimasi (bukan Routes API)' }) estimated!: boolean;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Jalur jemput → antar (Google encoded polyline); null bila jarak estimasi',
+  })
+  polyline!: string | null;
   @ApiProperty({ type: ParcelQuoteArea }) area!: ParcelQuoteArea;
 }
 
