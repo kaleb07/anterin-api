@@ -74,6 +74,9 @@ export class AdminSettingsService {
         tx,
       );
     });
+    // Pasca-commit: buang cache yang mungkin terisi ulang nilai lama oleh pembaca paralel di
+    // tengah transaksi, agar pesanan berikutnya langsung memakai nilai baru.
+    this.settings.invalidate(k);
     return (await this.all()).items.find((i) => i.key === k)!;
   }
 

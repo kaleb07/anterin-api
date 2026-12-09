@@ -145,6 +145,15 @@ export class SettingsService {
     return SETTING_SCHEMAS[key].parse(value) as SettingValue<K>;
   }
 
+  /**
+   * Buang entri cache sebuah pengaturan. Dipakai SETELAH transaksi tulis commit: `set()` membuang
+   * cache saat transaksi masih terbuka, sehingga pembaca paralel (mis. worker dispatch) bisa
+   * mengisi ulang cache dengan nilai LAMA sebelum commit. Invalidasi pasca-commit menutup celah itu.
+   */
+  invalidate(key: SettingKey): void {
+    this.cache.delete(key);
+  }
+
   async set<K extends SettingKey>(
     key: K,
     value: SettingValue<K>,
