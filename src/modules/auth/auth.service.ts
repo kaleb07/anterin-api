@@ -12,6 +12,7 @@ import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Prisma, User } from '@/infrastructure/prisma/generated/client';
 import { OtpPurpose } from '@/infrastructure/prisma/generated/enums';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
+import { AuditService } from '@/modules/audit/audit.service';
 import { UserResponse } from '@/modules/users/dto/user.response';
 import { UsersService } from '@/modules/users/users.service';
 import { AuthPolicy } from './auth.constants';
@@ -42,6 +43,7 @@ export class AuthService {
     private readonly loginAttempts: LoginAttemptsService,
     private readonly mail: MailService,
     private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
   ) {}
@@ -135,6 +137,65 @@ export class AuthService {
 
   forgotPassword(dto: ForgotPasswordDto): Promise<OtpSentResponse> {
     return this.resendOtp({ email: dto.email, purpose: OtpPurpose.RESET_PASSWORD });
+  }
+
+  /**
+   * Admin "bypass OTP" (A07): buat kode baru untuk user lalu kembalikan nilainya ke admin — untuk
+   * kondisi email user tidak sampai. Melewati cooldown/kuota kirim, selalu dicatat di audit log
+   * (tanpa kodenya). Opsional kirim ulang email ke user. Kode lama user otomatis tidak berlaku.
+   * Hanya VERIFY_EMAIL & RESET_PASSWORD (CHANGE_EMAIL butuh email baru yang hanya user tahu).
+   */
+  async adminIssueOtp(
+    adminId: string,
+    user: Pick<User, 'id' | 'name' | 'email' | 'status'>,
+    purpose: 'VERIFY_EMAIL' | 'RESET_PASSWORD',
+    sendEmail: boolean,
+  ): Promise<{
+    code: string;
+    email: string;
+    purpose: OtpPurpose;
+    expiresInSec: number;
+    sent: boolean;
+  }> {
+    if (purpose === OtpPurpose.VERIFY_EMAIL && user.status !== 'UNVERIFIED') {
+      throw new AppException(
+        ErrorCode.ALREADY_VERIFIED,
+        'Email user sudah terverifikasi.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    if (
+      purpose === OtpPurpose.RESET_PASSWORD &&
+      user.status !== 'ACTIVE' &&
+      user.status !== 'UNVERIFIED'
+    ) {
+      throw new AppException(
+        ErrorCode.USER_ACTION_NOT_ALLOWED,
+        'Akun user tidak aktif.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const code = await this.otp.issue(user.id, purpose, user.email);
+    if (sendEmail) {
+      const template =
+        purpose === OtpPurpose.VERIFY_EMAIL ? 'auth.verify_email' : 'auth.reset_password';
+      await this.sendOtpMail(template, user, user.email, code);
+    }
+    await this.audit.record({
+      actorId: adminId,
+      action: 'user.otp_issue',
+      entityType: 'user',
+      entityId: user.id,
+      after: { purpose, sent: sendEmail, email: maskEmail(user.email) },
+    });
+    return {
+      code,
+      email: user.email,
+      purpose,
+      expiresInSec: AuthPolicy.OTP_TTL_SEC,
+      sent: sendEmail,
+    };
   }
 
   /** Layar 00c: kode benar → token reset sekali pakai (10 menit) untuk layar 00d. */

@@ -13,12 +13,14 @@ import {
 import {
   ApiBearerAuth,
   ApiHeader,
+  ApiOkResponse,
   ApiOperation,
   ApiProperty,
   ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsDefined,
   IsIn,
   IsInt,
@@ -35,7 +37,7 @@ import { IdempotencyInterceptor } from '@/common/interceptors/idempotency.interc
 import { ParseCuidPipe } from '@/common/pipes/parse-cuid.pipe';
 import type { AuthUser } from '@/common/types/auth-user';
 import { IsTrimmedString } from '@/common/validators';
-import { UserRole, UserStatus } from '@/infrastructure/prisma/generated/enums';
+import { OtpPurpose, UserRole, UserStatus } from '@/infrastructure/prisma/generated/enums';
 import { AdminDashboardService } from './admin-dashboard.service';
 import { AdminOrdersService, type StatusGroup } from './admin-orders.service';
 import { AdminSettingsService } from './admin-settings.service';
@@ -94,6 +96,34 @@ export class AdjustBalanceDto {
   @IsOptional()
   @IsIn(['PLATFORM', 'ADMIN_BANK'])
   counterAccount?: 'PLATFORM' | 'ADMIN_BANK';
+}
+
+const OTP_BYPASS = [OtpPurpose.VERIFY_EMAIL, OtpPurpose.RESET_PASSWORD] as const;
+
+export class AdminIssueOtpDto {
+  @ApiProperty({
+    enum: OTP_BYPASS,
+    description: 'VERIFY_EMAIL (user belum verifikasi) atau RESET_PASSWORD',
+  })
+  @IsIn(OTP_BYPASS)
+  purpose!: (typeof OTP_BYPASS)[number];
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'true = kirim ulang kode ke email user juga; false = hanya tampilkan ke admin',
+  })
+  @IsOptional()
+  @IsBoolean()
+  sendEmail?: boolean;
+}
+
+export class AdminOtpResponse {
+  @ApiProperty({ example: '482913', description: 'Kode OTP baru (tampilkan ke admin)' })
+  code!: string;
+  @ApiProperty({ example: 'user@contoh.id' }) email!: string;
+  @ApiProperty({ enum: OTP_BYPASS }) purpose!: (typeof OTP_BYPASS)[number];
+  @ApiProperty({ example: 600 }) expiresInSec!: number;
+  @ApiProperty({ description: 'true bila kode juga dikirim ke email user' }) sent!: boolean;
 }
 
 export class AdminOrdersQueryDto extends PaginationQueryDto {
@@ -244,6 +274,24 @@ export class AdminUsersController {
   })
   adjust(@CurrentUser() u: AuthUser, @Param('id', CUID) id: string, @Body() dto: AdjustBalanceDto) {
     return this.users.adjustBalance(u.id, id, dto);
+  }
+
+  @Post(':id/otp')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      '"Kirim OTP manual" — buat kode baru, tampilkan ke admin, opsional kirim ke email user',
+    description:
+      'Untuk kondisi email user tidak sampai. Membuat kode baru (kode lama tidak berlaku), ' +
+      'melewati cooldown/kuota, tercatat di audit log. Hanya VERIFY_EMAIL & RESET_PASSWORD.',
+  })
+  @ApiOkResponse({ type: AdminOtpResponse })
+  issueOtp(
+    @CurrentUser() u: AuthUser,
+    @Param('id', CUID) id: string,
+    @Body() dto: AdminIssueOtpDto,
+  ) {
+    return this.users.issueOtp(u.id, id, dto.purpose, dto.sendEmail ?? false);
   }
 }
 

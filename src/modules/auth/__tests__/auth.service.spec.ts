@@ -4,6 +4,7 @@ import { createValidationPipe } from '@/common/pipes/validation.pipe';
 import type { MailService } from '@/infrastructure/mail/mail.service';
 import type { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { User } from '@/infrastructure/prisma/generated/client';
+import type { AuditService } from '@/modules/audit/audit.service';
 import { UserResponse } from '@/modules/users/dto/user.response';
 import type { UsersService } from '@/modules/users/users.service';
 import { AuthService } from '../auth.service';
@@ -76,6 +77,7 @@ function setup(user: User | null) {
     unlock: jest.fn().mockResolvedValue(undefined),
   };
   const mail = { enqueue: jest.fn().mockResolvedValue(undefined) };
+  const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const redis = new FakeRedis();
   const svc = new AuthService(
     users as unknown as UsersService,
@@ -85,10 +87,11 @@ function setup(user: User | null) {
     loginAttempts as unknown as LoginAttemptsService,
     mail as unknown as MailService,
     {} as PrismaService,
+    audit as unknown as AuditService,
     redis as unknown as Redis,
     testAuthConfig,
   );
-  return { svc, users, passwords, otp, tokens, loginAttempts, mail, redis };
+  return { svc, users, passwords, otp, tokens, loginAttempts, mail, audit, redis };
 }
 
 const meta = { ip: '1.1.1.1', device: 'jest' };
@@ -214,6 +217,57 @@ describe('AuthService – reset sandi', () => {
       baseUser.id,
       expect.objectContaining({ status: 'ACTIVE' }),
     );
+  });
+});
+
+describe('AuthService.adminIssueOtp – bypass OTP admin', () => {
+  it('RESET_PASSWORD: buat kode baru, kembalikan ke admin, tanpa kirim email, tercatat audit', async () => {
+    const { svc, otp, mail, audit } = setup(baseUser);
+    const r = await svc.adminIssueOtp('admin1', baseUser, 'RESET_PASSWORD', false);
+    expect(r).toMatchObject({ code: '123456', email: baseUser.email, sent: false });
+    expect(otp.issue).toHaveBeenCalledWith(baseUser.id, 'RESET_PASSWORD', baseUser.email);
+    expect(mail.enqueue).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorId: 'admin1',
+        action: 'user.otp_issue',
+        entityId: baseUser.id,
+      }),
+    );
+    // Kode tidak boleh bocor ke audit log.
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain('123456');
+  });
+
+  it('sendEmail true → kode juga dikirim ke email user (prioritas tinggi)', async () => {
+    const { svc, mail } = setup({ ...baseUser, status: 'UNVERIFIED' });
+    const r = await svc.adminIssueOtp(
+      'admin1',
+      { ...baseUser, status: 'UNVERIFIED' },
+      'VERIFY_EMAIL',
+      true,
+    );
+    expect(r.sent).toBe(true);
+    expect(mail.enqueue).toHaveBeenCalledWith(
+      'auth.verify_email',
+      { email: baseUser.email, name: 'Sinta' },
+      expect.objectContaining({ code: '123456' }),
+      { priority: 'high' },
+    );
+  });
+
+  it('VERIFY_EMAIL untuk akun yang sudah aktif → 409, kode tidak dibuat', async () => {
+    const { svc, otp } = setup(baseUser);
+    const e = await err(svc.adminIssueOtp('admin1', baseUser, 'VERIFY_EMAIL', false));
+    expect(e.code).toBe('ALREADY_VERIFIED');
+    expect(otp.issue).not.toHaveBeenCalled();
+  });
+
+  it('RESET_PASSWORD untuk akun SUSPENDED → 409, kode tidak dibuat', async () => {
+    const suspended = { ...baseUser, status: 'SUSPENDED' as const };
+    const { svc, otp } = setup(suspended);
+    const e = await err(svc.adminIssueOtp('admin1', suspended, 'RESET_PASSWORD', false));
+    expect(e.code).toBe('USER_ACTION_NOT_ALLOWED');
+    expect(otp.issue).not.toHaveBeenCalled();
   });
 });
 

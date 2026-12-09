@@ -7,6 +7,7 @@ import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Prisma, User } from '@/infrastructure/prisma/generated/client';
 import type { UserRole, UserStatus } from '@/infrastructure/prisma/generated/enums';
 import { AuditService } from '@/modules/audit/audit.service';
+import { AuthService } from '@/modules/auth/auth.service';
 import { TokenService } from '@/modules/auth/token.service';
 import { LedgerService } from '@/modules/ledger/ledger.service';
 import { NotificationsService, rupiah } from '@/modules/notifications/notifications.service';
@@ -30,6 +31,7 @@ export class AdminUsersService {
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
     private readonly tokens: TokenService,
+    private readonly auth: AuthService,
     private readonly ledger: LedgerService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
@@ -215,6 +217,20 @@ export class AdminUsersService {
       });
     }
     return this.detail(id);
+  }
+
+  /**
+   * "Kirim OTP manual" (A07): admin membuat kode baru untuk user yang emailnya tidak sampai,
+   * melihat nilainya, dan memilih apakah ikut dikirim ke email user. Tercatat di audit log.
+   */
+  async issueOtp(
+    adminId: string,
+    id: string,
+    purpose: 'VERIFY_EMAIL' | 'RESET_PASSWORD',
+    sendEmail: boolean,
+  ) {
+    const u = await this.target(adminId, id);
+    return this.auth.adminIssueOtp(adminId, u, purpose, sendEmail);
   }
 
   private row(u: User, balance?: { available: number; held: number }, avatarUrl?: string) {
