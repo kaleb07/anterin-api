@@ -59,6 +59,7 @@ function setup(user: User | null) {
     assertCanSend: jest.fn().mockResolvedValue(undefined),
     issue: jest.fn().mockResolvedValue('123456'),
     verify: jest.fn().mockResolvedValue({ target: user?.email }),
+    findActive: jest.fn().mockResolvedValue(null),
   };
   const tokens = {
     createSession: jest.fn().mockResolvedValue({
@@ -268,6 +269,69 @@ describe('AuthService.adminIssueOtp – bypass OTP admin', () => {
     const e = await err(svc.adminIssueOtp('admin1', suspended, 'RESET_PASSWORD', false));
     expect(e.code).toBe('USER_ACTION_NOT_ALLOWED');
     expect(otp.issue).not.toHaveBeenCalled();
+  });
+
+  const pendingChange = {
+    id: 'otp1',
+    userId: baseUser.id,
+    purpose: 'CHANGE_EMAIL' as const,
+    target: 'baru@contoh.id',
+    codeHash: 'h',
+    attempts: 2,
+    expiresAt: new Date(Date.now() + 60_000),
+    consumedAt: null,
+    createdAt: new Date(),
+  };
+
+  it('CHANGE_EMAIL: kode untuk email BARU dari permintaan user, email dikirim ke email baru', async () => {
+    const { svc, otp, mail, users, audit } = setup(baseUser);
+    otp.findActive.mockResolvedValue(pendingChange);
+    users.emailExists.mockResolvedValue(false);
+    const r = await svc.adminIssueOtp('admin1', baseUser, 'CHANGE_EMAIL', true);
+    expect(r).toMatchObject({ code: '123456', email: 'baru@contoh.id', sent: true });
+    expect(otp.issue).toHaveBeenCalledWith(baseUser.id, 'CHANGE_EMAIL', 'baru@contoh.id');
+    expect(mail.enqueue).toHaveBeenCalledWith(
+      'auth.change_email',
+      { email: 'baru@contoh.id', name: 'Sinta' },
+      expect.objectContaining({ code: '123456' }),
+      { priority: 'high' },
+    );
+    expect(JSON.stringify(audit.record.mock.calls)).not.toContain('123456');
+  });
+
+  it('CHANGE_EMAIL tanpa permintaan ganti email → 409 OTP_NOT_REQUESTED', async () => {
+    const { svc, otp } = setup(baseUser);
+    const e = await err(svc.adminIssueOtp('admin1', baseUser, 'CHANGE_EMAIL', false));
+    expect(e.code).toBe('OTP_NOT_REQUESTED');
+    expect(otp.issue).not.toHaveBeenCalled();
+  });
+
+  it('CHANGE_EMAIL ke email yang kini dipakai akun lain → 409 EMAIL_TAKEN', async () => {
+    const { svc, otp, users } = setup(baseUser);
+    otp.findActive.mockResolvedValue(pendingChange);
+    users.emailExists.mockResolvedValue(true);
+    const e = await err(svc.adminIssueOtp('admin1', baseUser, 'CHANGE_EMAIL', false));
+    expect(e.code).toBe('EMAIL_TAKEN');
+    expect(otp.issue).not.toHaveBeenCalled();
+  });
+
+  it('ringkasan: tiap tujuan + alasan diblokir + kode yang ditunggu (tanpa nilai kode)', async () => {
+    const { svc, otp } = setup(baseUser);
+    otp.findActive.mockImplementation((_id: string, p: string) =>
+      Promise.resolve(p === 'CHANGE_EMAIL' ? pendingChange : null),
+    );
+    const r = await svc.adminOtpOverview(baseUser);
+    expect(r.maxAttempts).toBe(5);
+    expect(r.items.map((i) => [i.purpose, i.allowed, i.blockedCode])).toEqual([
+      ['VERIFY_EMAIL', false, 'ALREADY_VERIFIED'],
+      ['RESET_PASSWORD', true, null],
+      ['CHANGE_EMAIL', true, null],
+    ]);
+    expect(r.items[2]).toMatchObject({
+      target: 'baru@contoh.id',
+      pending: { attempts: 2, expired: false, locked: false },
+    });
+    expect(JSON.stringify(r)).not.toContain('codeHash');
   });
 });
 

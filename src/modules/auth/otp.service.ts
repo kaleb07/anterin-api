@@ -4,7 +4,7 @@ import { AppException } from '@/common/exceptions/app.exception';
 import { hmacSha256, randomNumericCode, safeEqual } from '@/common/utils/crypto';
 import { authConfig, type AuthConfig } from '@/config/auth.config';
 import { RateLimiterService } from '@/infrastructure/redis/rate-limiter.service';
-import type { Prisma } from '@/infrastructure/prisma/generated/client';
+import type { OtpCode, Prisma } from '@/infrastructure/prisma/generated/client';
 import type { OtpPurpose } from '@/infrastructure/prisma/generated/enums';
 import { AuthPolicy } from './auth.constants';
 import { OtpRepository } from './otp.repository';
@@ -54,6 +54,11 @@ export class OtpService {
         { retryAfterSec: quota.retryAfterSec },
       );
     }
+  }
+
+  /** OTP yang belum dipakai (bisa sudah kedaluwarsa/terkunci) – untuk tampilan admin. */
+  findActive(userId: string, purpose: OtpPurpose): Promise<OtpCode | null> {
+    return this.repo.findActive(userId, purpose);
   }
 
   /** Buat OTP baru (menggantikan yang aktif). Mengembalikan kode asli untuk dikirim via email. */

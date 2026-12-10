@@ -5,7 +5,7 @@ import { type Paginated, paginate } from '@/common/dto/pagination.dto';
 import { AppException } from '@/common/exceptions/app.exception';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Prisma, User } from '@/infrastructure/prisma/generated/client';
-import type { UserRole, UserStatus } from '@/infrastructure/prisma/generated/enums';
+import type { OtpPurpose, UserRole, UserStatus } from '@/infrastructure/prisma/generated/enums';
 import { AuditService } from '@/modules/audit/audit.service';
 import { AuthService } from '@/modules/auth/auth.service';
 import { TokenService } from '@/modules/auth/token.service';
@@ -220,17 +220,19 @@ export class AdminUsersService {
   }
 
   /**
-   * "Kirim OTP manual" (A07): admin membuat kode baru untuk user yang emailnya tidak sampai,
-   * melihat nilainya, dan memilih apakah ikut dikirim ke email user. Tercatat di audit log.
+   * "Kirim OTP manual" (A07): admin membuat kode baru (daftar akun, reset sandi, ganti email)
+   * untuk user yang emailnya tidak sampai, melihat nilainya, dan memilih apakah ikut dikirim ke
+   * email tujuan. Tercatat di audit log.
    */
-  async issueOtp(
-    adminId: string,
-    id: string,
-    purpose: 'VERIFY_EMAIL' | 'RESET_PASSWORD',
-    sendEmail: boolean,
-  ) {
+  async issueOtp(adminId: string, id: string, purpose: OtpPurpose, sendEmail: boolean) {
     const u = await this.target(adminId, id);
     return this.auth.adminIssueOtp(adminId, u, purpose, sendEmail);
+  }
+
+  /** Status OTP per tujuan untuk layar "Kirim OTP manual". */
+  async otpOverview(adminId: string, id: string) {
+    const u = await this.target(adminId, id);
+    return this.auth.adminOtpOverview(u);
   }
 
   private row(u: User, balance?: { available: number; held: number }, avatarUrl?: string) {

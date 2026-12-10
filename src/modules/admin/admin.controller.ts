@@ -98,19 +98,21 @@ export class AdjustBalanceDto {
   counterAccount?: 'PLATFORM' | 'ADMIN_BANK';
 }
 
-const OTP_BYPASS = [OtpPurpose.VERIFY_EMAIL, OtpPurpose.RESET_PASSWORD] as const;
+const OTP_PURPOSES = Object.values(OtpPurpose);
 
 export class AdminIssueOtpDto {
   @ApiProperty({
-    enum: OTP_BYPASS,
-    description: 'VERIFY_EMAIL (user belum verifikasi) atau RESET_PASSWORD',
+    enum: OTP_PURPOSES,
+    description:
+      'VERIFY_EMAIL (daftar akun; hanya akun UNVERIFIED) · RESET_PASSWORD (ACTIVE/UNVERIFIED) · ' +
+      'CHANGE_EMAIL (akun ACTIVE yang sedang meminta ganti email; kode untuk email baru tsb.)',
   })
-  @IsIn(OTP_BYPASS)
-  purpose!: (typeof OTP_BYPASS)[number];
+  @IsIn(OTP_PURPOSES)
+  purpose!: OtpPurpose;
 
   @ApiPropertyOptional({
     default: false,
-    description: 'true = kirim ulang kode ke email user juga; false = hanya tampilkan ke admin',
+    description: 'true = kirim ulang kode ke email tujuan juga; false = hanya tampilkan ke admin',
   })
   @IsOptional()
   @IsBoolean()
@@ -120,10 +122,54 @@ export class AdminIssueOtpDto {
 export class AdminOtpResponse {
   @ApiProperty({ example: '482913', description: 'Kode OTP baru (tampilkan ke admin)' })
   code!: string;
-  @ApiProperty({ example: 'user@contoh.id' }) email!: string;
-  @ApiProperty({ enum: OTP_BYPASS }) purpose!: (typeof OTP_BYPASS)[number];
+  @ApiProperty({
+    example: 'user@contoh.id',
+    description: 'Email tujuan kode (CHANGE_EMAIL = email baru yang diminta user)',
+  })
+  email!: string;
+  @ApiProperty({ enum: OTP_PURPOSES }) purpose!: OtpPurpose;
   @ApiProperty({ example: 600 }) expiresInSec!: number;
-  @ApiProperty({ description: 'true bila kode juga dikirim ke email user' }) sent!: boolean;
+  @ApiProperty({ description: 'true bila kode juga dikirim ke email tujuan' }) sent!: boolean;
+}
+
+class AdminOtpPendingResponse {
+  @ApiProperty() createdAt!: string;
+  @ApiProperty() expiresAt!: string;
+  @ApiProperty() expired!: boolean;
+  @ApiProperty({ description: 'Jumlah kode salah dimasukkan' }) attempts!: number;
+  @ApiProperty({ description: 'true = salah ≥ maxAttempts; user harus pakai kode baru' })
+  locked!: boolean;
+}
+
+class AdminOtpItemResponse {
+  @ApiProperty({ enum: OTP_PURPOSES }) purpose!: OtpPurpose;
+  @ApiProperty({ description: 'Admin boleh membuat kode untuk tujuan ini' }) allowed!: boolean;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'ALREADY_VERIFIED',
+    description: 'ALREADY_VERIFIED · USER_ACTION_NOT_ALLOWED · OTP_NOT_REQUESTED',
+  })
+  blockedCode!: string | null;
+  @ApiProperty({ type: String, nullable: true }) blockedReason!: string | null;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Email tujuan; CHANGE_EMAIL = email baru dari permintaan user (null bila belum ada)',
+  })
+  target!: string | null;
+  @ApiProperty({
+    type: AdminOtpPendingResponse,
+    nullable: true,
+    description: 'Kode yang belum dipakai user (nilai kode tidak pernah dikembalikan)',
+  })
+  pending!: AdminOtpPendingResponse | null;
+}
+
+export class AdminOtpOverviewResponse {
+  @ApiProperty({ example: 5 }) maxAttempts!: number;
+  @ApiProperty({ type: [AdminOtpItemResponse] }) items!: AdminOtpItemResponse[];
 }
 
 export class AdminOrdersQueryDto extends PaginationQueryDto {
@@ -276,14 +322,27 @@ export class AdminUsersController {
     return this.users.adjustBalance(u.id, id, dto);
   }
 
+  @Get(':id/otp')
+  @ApiOperation({
+    summary:
+      'Ringkasan OTP user: per tujuan boleh/tidak dibuatkan kode + kode yang sedang ditunggu',
+    description: 'Nilai kode tidak pernah dikembalikan di sini (DB hanya menyimpan HMAC).',
+  })
+  @ApiOkResponse({ type: AdminOtpOverviewResponse })
+  otpOverview(@CurrentUser() u: AuthUser, @Param('id', CUID) id: string) {
+    return this.users.otpOverview(u.id, id);
+  }
+
   @Post(':id/otp')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      '"Kirim OTP manual" — buat kode baru, tampilkan ke admin, opsional kirim ke email user',
+      '"Kirim OTP manual" — buat kode baru, tampilkan ke admin, opsional kirim ke email tujuan',
     description:
-      'Untuk kondisi email user tidak sampai. Membuat kode baru (kode lama tidak berlaku), ' +
-      'melewati cooldown/kuota, tercatat di audit log. Hanya VERIFY_EMAIL & RESET_PASSWORD.',
+      'Untuk kondisi email user tidak sampai. Semua tujuan: VERIFY_EMAIL (daftar akun), ' +
+      'RESET_PASSWORD, CHANGE_EMAIL (untuk email baru dari permintaan terakhir user). Membuat ' +
+      'kode baru (kode lama tidak berlaku), melewati cooldown/kuota, tercatat di audit log. ' +
+      '409 ALREADY_VERIFIED · USER_ACTION_NOT_ALLOWED · OTP_NOT_REQUESTED · EMAIL_TAKEN.',
   })
   @ApiOkResponse({ type: AdminOtpResponse })
   issueOtp(

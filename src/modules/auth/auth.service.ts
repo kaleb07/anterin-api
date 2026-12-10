@@ -9,7 +9,7 @@ import { authConfig, type AuthConfig } from '@/config/auth.config';
 import { isPrismaKnownError } from '@/common/filters/prisma-error.mapper';
 import { MailService } from '@/infrastructure/mail/mail.service';
 import { PrismaService } from '@/infrastructure/prisma/prisma.service';
-import type { Prisma, User } from '@/infrastructure/prisma/generated/client';
+import type { OtpCode, Prisma, User } from '@/infrastructure/prisma/generated/client';
 import { OtpPurpose } from '@/infrastructure/prisma/generated/enums';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
 import { AuditService } from '@/modules/audit/audit.service';
@@ -32,6 +32,46 @@ import { PasswordService } from './password.service';
 import { type IssuedTokens, type SessionMeta, TokenService } from './token.service';
 
 export type SessionResult = IssuedTokens & { user: UserResponse };
+
+/** Semua tujuan OTP yang bisa dibuatkan admin (urutan tampilan A07). */
+export const ADMIN_OTP_PURPOSES = [
+  OtpPurpose.VERIFY_EMAIL,
+  OtpPurpose.RESET_PASSWORD,
+  OtpPurpose.CHANGE_EMAIL,
+] as const;
+
+const OTP_TEMPLATE = {
+  VERIFY_EMAIL: 'auth.verify_email',
+  RESET_PASSWORD: 'auth.reset_password',
+  CHANGE_EMAIL: 'auth.change_email',
+} as const satisfies Record<OtpPurpose, string>;
+
+export type AdminIssuedOtp = {
+  code: string;
+  /** Email tujuan kode (CHANGE_EMAIL = email baru yang diminta user). */
+  email: string;
+  purpose: OtpPurpose;
+  expiresInSec: number;
+  sent: boolean;
+};
+
+export type AdminOtpOverview = {
+  maxAttempts: number;
+  items: {
+    purpose: OtpPurpose;
+    allowed: boolean;
+    blockedCode: string | null;
+    blockedReason: string | null;
+    target: string | null;
+    pending: {
+      createdAt: string;
+      expiresAt: string;
+      expired: boolean;
+      attempts: number;
+      locked: boolean;
+    } | null;
+  }[];
+};
 
 @Injectable()
 export class AuthService {
@@ -141,61 +181,109 @@ export class AuthService {
 
   /**
    * Admin "bypass OTP" (A07): buat kode baru untuk user lalu kembalikan nilainya ke admin — untuk
-   * kondisi email user tidak sampai. Melewati cooldown/kuota kirim, selalu dicatat di audit log
-   * (tanpa kodenya). Opsional kirim ulang email ke user. Kode lama user otomatis tidak berlaku.
-   * Hanya VERIFY_EMAIL & RESET_PASSWORD (CHANGE_EMAIL butuh email baru yang hanya user tahu).
+   * kondisi email user tidak sampai. Berlaku untuk SEMUA tujuan OTP:
+   * - VERIFY_EMAIL (daftar akun pelanggan/warung/kurir) – hanya akun UNVERIFIED;
+   * - RESET_PASSWORD – akun ACTIVE/UNVERIFIED;
+   * - CHANGE_EMAIL – akun ACTIVE yang SEDANG meminta ganti email: kode dibuat untuk email baru
+   *   dari permintaan terakhir user (admin tidak bisa menentukan email baru sendiri).
+   * Melewati cooldown/kuota kirim, selalu dicatat di audit log (tanpa kodenya). Opsional kirim
+   * ulang ke email tujuan. Kode lama user untuk tujuan itu otomatis tidak berlaku.
    */
   async adminIssueOtp(
     adminId: string,
     user: Pick<User, 'id' | 'name' | 'email' | 'status'>,
-    purpose: 'VERIFY_EMAIL' | 'RESET_PASSWORD',
+    purpose: OtpPurpose,
     sendEmail: boolean,
-  ): Promise<{
-    code: string;
-    email: string;
-    purpose: OtpPurpose;
-    expiresInSec: number;
-    sent: boolean;
-  }> {
-    if (purpose === OtpPurpose.VERIFY_EMAIL && user.status !== 'UNVERIFIED') {
+  ): Promise<AdminIssuedOtp> {
+    const active = await this.otp.findActive(user.id, purpose);
+    const blocked = this.adminOtpBlock(user, purpose, active);
+    if (blocked) throw blocked;
+
+    const target = purpose === OtpPurpose.CHANGE_EMAIL ? active!.target : user.email;
+    if (purpose === OtpPurpose.CHANGE_EMAIL && (await this.users.emailExists(target))) {
       throw new AppException(
-        ErrorCode.ALREADY_VERIFIED,
-        'Email user sudah terverifikasi.',
-        HttpStatus.CONFLICT,
-      );
-    }
-    if (
-      purpose === OtpPurpose.RESET_PASSWORD &&
-      user.status !== 'ACTIVE' &&
-      user.status !== 'UNVERIFIED'
-    ) {
-      throw new AppException(
-        ErrorCode.USER_ACTION_NOT_ALLOWED,
-        'Akun user tidak aktif.',
+        ErrorCode.EMAIL_TAKEN,
+        'Email baru yang diminta pengguna sudah dipakai akun lain.',
         HttpStatus.CONFLICT,
       );
     }
 
-    const code = await this.otp.issue(user.id, purpose, user.email);
-    if (sendEmail) {
-      const template =
-        purpose === OtpPurpose.VERIFY_EMAIL ? 'auth.verify_email' : 'auth.reset_password';
-      await this.sendOtpMail(template, user, user.email, code);
-    }
+    const code = await this.otp.issue(user.id, purpose, target);
+    if (sendEmail) await this.sendOtpMail(OTP_TEMPLATE[purpose], user, target, code);
     await this.audit.record({
       actorId: adminId,
       action: 'user.otp_issue',
       entityType: 'user',
       entityId: user.id,
-      after: { purpose, sent: sendEmail, email: maskEmail(user.email) },
+      after: { purpose, sent: sendEmail, email: maskEmail(target) },
     });
-    return {
-      code,
-      email: user.email,
-      purpose,
-      expiresInSec: AuthPolicy.OTP_TTL_SEC,
-      sent: sendEmail,
-    };
+    return { code, email: target, purpose, expiresInSec: AuthPolicy.OTP_TTL_SEC, sent: sendEmail };
+  }
+
+  /**
+   * Ringkasan OTP user untuk admin (A07): per tujuan → boleh dibuatkan kode atau tidak (+ alasan),
+   * email tujuan, dan kode yang sedang ditunggu user (tanpa nilai kodenya – hanya HMAC di DB).
+   */
+  async adminOtpOverview(user: Pick<User, 'id' | 'email' | 'status'>): Promise<AdminOtpOverview> {
+    const now = Date.now();
+    const items = await Promise.all(
+      ADMIN_OTP_PURPOSES.map(async (purpose) => {
+        const active = await this.otp.findActive(user.id, purpose);
+        const blocked = this.adminOtpBlock(user, purpose, active);
+        return {
+          purpose,
+          allowed: !blocked,
+          blockedCode: blocked?.code ?? null,
+          blockedReason: blocked?.message ?? null,
+          target: purpose === OtpPurpose.CHANGE_EMAIL ? (active?.target ?? null) : user.email,
+          pending: active
+            ? {
+                createdAt: active.createdAt.toISOString(),
+                expiresAt: active.expiresAt.toISOString(),
+                expired: active.expiresAt.getTime() <= now,
+                attempts: active.attempts,
+                locked: active.attempts >= AuthPolicy.OTP_MAX_ATTEMPTS,
+              }
+            : null,
+        };
+      }),
+    );
+    return { maxAttempts: AuthPolicy.OTP_MAX_ATTEMPTS, items };
+  }
+
+  /** Aturan "boleh dibuatkan kode oleh admin" – sama dengan alur user untuk tiap tujuan. */
+  private adminOtpBlock(
+    user: Pick<User, 'status'>,
+    purpose: OtpPurpose,
+    active: OtpCode | null,
+  ): AppException | null {
+    const inactive = () =>
+      new AppException(
+        ErrorCode.USER_ACTION_NOT_ALLOWED,
+        'Akun pengguna tidak aktif.',
+        HttpStatus.CONFLICT,
+      );
+    switch (purpose) {
+      case OtpPurpose.VERIFY_EMAIL:
+        return user.status === 'UNVERIFIED'
+          ? null
+          : new AppException(
+              ErrorCode.ALREADY_VERIFIED,
+              'Email pengguna sudah terverifikasi.',
+              HttpStatus.CONFLICT,
+            );
+      case OtpPurpose.RESET_PASSWORD:
+        return user.status === 'ACTIVE' || user.status === 'UNVERIFIED' ? null : inactive();
+      case OtpPurpose.CHANGE_EMAIL:
+        if (user.status !== 'ACTIVE') return inactive();
+        return active
+          ? null
+          : new AppException(
+              ErrorCode.OTP_NOT_REQUESTED,
+              'Pengguna belum meminta ganti email. Minta pengguna mengisi email baru di aplikasi dulu.',
+              HttpStatus.CONFLICT,
+            );
+    }
   }
 
   /** Layar 00c: kode benar → token reset sekali pakai (10 menit) untuk layar 00d. */

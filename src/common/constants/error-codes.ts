@@ -45,6 +45,8 @@ export const ErrorCode = {
   OTP_COOLDOWN: 'OTP_COOLDOWN',
   /** 429 – kuota kirim OTP per email habis. details: { retryAfterSec } */
   OTP_QUOTA_EXCEEDED: 'OTP_QUOTA_EXCEEDED',
+  /** 409 – admin minta OTP CHANGE_EMAIL, tapi user belum meminta ganti email (email baru belum ada). */
+  OTP_NOT_REQUESTED: 'OTP_NOT_REQUESTED',
   RESET_TOKEN_INVALID: 'RESET_TOKEN_INVALID',
   PASSWORD_INCORRECT: 'PASSWORD_INCORRECT',
   PASSWORD_REUSED: 'PASSWORD_REUSED',
