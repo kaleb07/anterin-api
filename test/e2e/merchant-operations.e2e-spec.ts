@@ -194,7 +194,17 @@ describe('Operasional warung (e2e)', () => {
       });
       expect(r.body.commissionPct).toBe(order.commissionPct);
       expect(r.body.series).toEqual([
-        { date: toWibDate(new Date()), netEarnings: order.merchantEarning, orders: 1 },
+        {
+          date: toWibDate(new Date()),
+          netEarnings: order.merchantEarning,
+          orders: 1,
+          items: [
+            { menuItemId: menu.bakmi, name: 'Bakmi ayam', qty: 2 },
+            { menuItemId: menu.esteh, name: 'Es teh manis', qty: 1 },
+          ],
+          otherMenus: 0,
+          otherQty: 0,
+        },
       ]);
       expect(r.body.topItems).toEqual([
         { menuItemId: menu.bakmi, name: 'Bakmi ayam', qty: 2 },

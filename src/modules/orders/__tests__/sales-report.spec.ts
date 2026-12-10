@@ -2,7 +2,12 @@ import { AppException } from '@/common/exceptions/app.exception';
 import type { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { SettingsService } from '@/modules/settings/settings.service';
 import type { ShopsService } from '@/modules/shops/shops.service';
-import { SalesReportService, buildSalesReport, salesRange } from '../sales-report.service';
+import {
+  SalesReportService,
+  buildSalesReport,
+  customSalesRange,
+  salesRange,
+} from '../sales-report.service';
 
 /** Waktu WIB → Date (UTC). */
 const wib = (iso: string) => new Date(`${iso}+07:00`);
@@ -36,6 +41,44 @@ describe('salesRange', () => {
   });
 });
 
+describe('customSalesRange', () => {
+  const now = wib('2026-12-10T10:00');
+  const field = (fn: () => unknown) => {
+    try {
+      fn();
+    } catch (e) {
+      expect(e).toBeInstanceOf(AppException);
+      return ((e as AppException).details as { field: string; messages: string[] }[])[0];
+    }
+    throw new Error('seharusnya gagal');
+  };
+
+  it('from–to inklusif, satu titik per hari, [00:00 WIB from, 00:00 WIB setelah to)', () => {
+    const r = customSalesRange('2026-11-28', '2026-12-02', now);
+    expect(r.dates).toEqual(['2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02']);
+    expect(r.start).toEqual(wib('2026-11-28T00:00'));
+    expect(r.end).toEqual(wib('2026-12-03T00:00'));
+    expect(customSalesRange('2026-12-10', '2026-12-10', now).dates).toEqual(['2026-12-10']);
+  });
+
+  it('maks. 92 hari', () => {
+    expect(customSalesRange('2026-09-10', '2026-12-10', now).dates).toHaveLength(92);
+    expect(field(() => customSalesRange('2026-09-09', '2026-12-10', now))).toMatchObject({
+      field: 'from',
+    });
+  });
+
+  it.each([
+    [undefined, '2026-12-01', 'from'],
+    ['2026-12-01', undefined, 'to'],
+    ['2026-02-30', '2026-03-01', 'from'],
+    ['2026-12-01', '2026-12-11', 'to'],
+    ['2026-12-05', '2026-12-01', 'from'],
+  ])('menolak from=%p to=%p → field %s', (from, to, f) => {
+    expect(field(() => customSalesRange(from, to, now)).field).toBe(f);
+  });
+});
+
 describe('buildSalesReport', () => {
   const range = salesRange('7D', wib('2026-12-01T10:00'));
 
@@ -60,11 +103,53 @@ describe('buildSalesReport', () => {
     });
     expect(report.commissionPct).toBe(10); // paling sering, bukan tarif saat ini
     expect(report.series).toHaveLength(7);
-    expect(report.series[0]).toEqual({ date: '2026-11-25', netEarnings: 0, orders: 0 });
-    expect(report.series[1]).toEqual({ date: '2026-11-26', netEarnings: 54_000, orders: 2 });
-    expect(report.series[6]).toEqual({ date: '2026-12-01', netEarnings: 31_301, orders: 2 });
+    expect(report.series[0]).toEqual({
+      date: '2026-11-25',
+      netEarnings: 0,
+      orders: 0,
+      items: [],
+      otherMenus: 0,
+      otherQty: 0,
+    });
+    expect(report.series[1]).toMatchObject({ date: '2026-11-26', netEarnings: 54_000, orders: 2 });
+    expect(report.series[6]).toMatchObject({ date: '2026-12-01', netEarnings: 31_301, orders: 2 });
     expect(report.topItems).toEqual([{ menuItemId: 'm1', name: 'Bakmi', qty: 5 }]);
     expect(report).toMatchObject({ period: '7D', from: '2026-11-25', to: '2026-12-01' });
+  });
+
+  it('menu per hari: maks. 5 urut qty (seri → nama), sisanya diringkas', () => {
+    const items = [
+      ['m1', 'Bakmi', 6],
+      ['m2', 'Es teh', 9],
+      ['m3', 'Pangsit', 3],
+      ['m4', 'Bakso', 3],
+      ['m5', 'Kerupuk', 2],
+      ['m6', 'Jus', 1],
+      ['m7', 'Kopi', 4],
+    ].map(([menuItemId, name, qty]) => ({
+      day: '2026-12-01',
+      menuItemId: menuItemId as string,
+      name: name as string,
+      qty: qty as number,
+    }));
+    const report = buildSalesReport('7D', range, [], [], 10, [
+      ...items,
+      { day: '2026-11-30', menuItemId: 'm1', name: 'Bakmi', qty: 1 },
+    ]);
+    const day = report.series[6];
+    expect(day.items.map((i) => [i.name, i.qty])).toEqual([
+      ['Es teh', 9],
+      ['Bakmi', 6],
+      ['Kopi', 4],
+      ['Bakso', 3],
+      ['Pangsit', 3],
+    ]);
+    expect(day).toMatchObject({ otherMenus: 2, otherQty: 3 });
+    expect(report.series[5]).toMatchObject({
+      items: [{ menuItemId: 'm1', name: 'Bakmi', qty: 1 }],
+      otherMenus: 0,
+      otherQty: 0,
+    });
   });
 
   it('tanpa pesanan: semua nol, averageOrder 0, persen komisi = tarif saat ini', () => {
@@ -87,6 +172,9 @@ describe('SalesReportService', () => {
     const queryRaw = jest.fn((strings: TemplateStringsArray, ...params: unknown[]) => {
       const text = strings.join('?');
       sql.push({ text, params });
+      if (text.includes('to_char') && text.includes('oi.menu_item_id')) {
+        return Promise.resolve([{ day: '2026-12-01', menu_item_id: 'm1', name: 'Bakmi', qty: 4n }]);
+      }
       if (text.includes('to_char')) {
         return Promise.resolve([
           { day: '2026-12-01', commission_pct: 10, orders: 3, gross: 90_000n, net: 81_000n },
@@ -111,7 +199,7 @@ describe('SalesReportService', () => {
   it('hanya DELIVERED milik warung, rentang [00:00 WIB from, 00:00 WIB setelah to); bigint → number', async () => {
     const t = setup();
     const report = await t.svc.forMerchant('owner1', 'TODAY', wib('2026-12-01T10:00'));
-    expect(t.sql).toHaveLength(2);
+    expect(t.sql).toHaveLength(3);
     for (const q of t.sql) {
       expect(q.text).toContain("o.status = 'DELIVERED'");
       expect(q.text).toContain('o.delivered_at >=');
@@ -126,6 +214,24 @@ describe('SalesReportService', () => {
       averageOrder: 30_000,
     });
     expect(report.topItems).toEqual([{ menuItemId: 'm1', name: 'Bakmi', qty: 4 }]);
+    expect(t.sql[2].text).toContain('oi.removed_at IS NULL');
+    expect(report.series[0]).toMatchObject({
+      date: '2026-12-01',
+      items: [{ menuItemId: 'm1', name: 'Bakmi', qty: 4 }],
+    });
+  });
+
+  it('CUSTOM memakai rentang from–to dan period CUSTOM di respons', async () => {
+    const t = setup();
+    const report = await t.svc.forMerchant('owner1', 'CUSTOM', wib('2026-12-10T10:00'), {
+      from: '2026-12-01',
+      to: '2026-12-03',
+    });
+    expect(report).toMatchObject({ period: 'CUSTOM', from: '2026-12-01', to: '2026-12-03' });
+    expect(report.series).toHaveLength(3);
+    expect(t.sql[0].params).toEqual(
+      expect.arrayContaining([wib('2026-12-01T00:00'), wib('2026-12-04T00:00')]),
+    );
   });
 
   it('404 SHOP_NOT_FOUND bila warung belum ada', async () => {

@@ -17,11 +17,12 @@ export class MerchantReportsController {
   @ApiOperation({
     summary: 'Laporan penjualan (M14): total, grafik harian, menu terlaris',
     description:
-      'Hanya pesanan selesai (DELIVERED), per tanggal WIB saat diantar. 404 SHOP_NOT_FOUND bila ' +
-      'data warung belum diisi.',
+      'Hanya pesanan selesai (DELIVERED), per tanggal WIB saat diantar. period=CUSTOM memakai ' +
+      'from & to (YYYY-MM-DD, maks. 92 hari, tidak melewati hari ini) → 400 VALIDATION_ERROR ' +
+      'details [{field from|to}] bila tidak valid. 404 SHOP_NOT_FOUND bila data warung belum diisi.',
   })
   @ApiOkResponse({ type: SalesReportResponse })
   get(@CurrentUser() u: AuthUser, @Query() q: SalesReportQueryDto): Promise<SalesReportResponse> {
-    return this.sales.forMerchant(u.id, q.period);
+    return this.sales.forMerchant(u.id, q.period, new Date(), { from: q.from, to: q.to });
   }
 }
