@@ -1,7 +1,8 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import type { Queue } from 'bullmq';
+import { type PushConfig, pushConfig } from '@/config/push.config';
 import { ErrorCode } from '@/common/constants/error-codes';
 import {
   COURIER_UNASSIGNED_NOTE,
@@ -24,8 +25,14 @@ import { ParcelsService } from '@/modules/parcels/parcels.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
+import { OFFER_CLOSED, OFFER_NEW } from '@/modules/push/push-templates';
+import { PushService } from '@/modules/push/push.service';
+import { OFFER_PUSH_TTL_SEC } from '@/modules/push/push.types';
 import { RealtimeService } from '@/infrastructure/realtime/realtime.service';
 import type { OfferItem, OfferParcelInfo, OfferResponse } from './dispatch.dto';
+
+/** Rupiah untuk teks push, mis. 12000 → "Rp12.000". */
+const rupiah = (n: number) => `Rp${n.toLocaleString('id-ID')}`;
 
 /** Gelombang 1: kurir dalam radius dekat dari titik jemput. */
 export const NEAR_RADIUS_KM = 2;
@@ -128,6 +135,8 @@ export class DispatchService {
     private readonly parcelsQuery: ParcelsQueryService,
     private readonly shops: ShopsService,
     private readonly settings: SettingsService,
+    private readonly push: PushService,
+    @Inject(pushConfig.KEY) private readonly pushCfg: PushConfig,
     @InjectQueue(QueueName.DISPATCH) private readonly queue: Queue<DispatchJobData>,
   ) {}
 
@@ -204,6 +213,8 @@ export class DispatchService {
       await this.kick(type, id, RETRY_DELAY_MS);
       return [];
     }
+    // Batasi penerima satu gelombang (kurir terdekat dulu; wilayah utama sudah diprioritaskan).
+    candidates = candidates.slice(0, this.pushCfg.offerMaxRecipients);
 
     const expiresAt = new Date(now.getTime() + timeoutMs);
     const offers: DispatchOffer[] = [];
@@ -231,6 +242,7 @@ export class DispatchService {
       }
     }
     if (offers.length) {
+      await this.pushOffer(job, offers, wave);
       await this.queue.add(
         'round-timeout',
         { type, id },
@@ -238,6 +250,43 @@ export class DispatchService {
       );
     }
     return offers;
+  }
+
+  /**
+   * Push "ada order baru" ke semua kurir yang ditawari gelombang ini (pelengkap event socket
+   * `offer`). TANPA data sensitif (tanpa alamat): hanya kode & pendapatan. Best-effort.
+   */
+  private async pushOffer(job: DispatchJob, offers: DispatchOffer[], wave: Wave): Promise<void> {
+    await this.push.enqueue(
+      offers.map((o) => o.courierId),
+      {
+        type: OFFER_NEW,
+        title: 'Ada order baru!',
+        body: `${job.service === 'food' ? 'Pesanan makanan' : 'Kiriman'} ${job.code} • ${rupiah(
+          job.courierEarning,
+        )}. Buka aplikasi untuk menerima.`,
+        url: '/kurir',
+        data: { jobType: job.type, id: job.id, code: job.code },
+        urgent: true,
+        ttlSeconds: OFFER_PUSH_TTL_SEC,
+      },
+      { dedupeKey: `offer:${job.type}:${job.id}:${wave}` },
+    );
+  }
+
+  /** Push senyap agar kartu tawaran hilang di perangkat kurir yang kalah/kedaluwarsa (data-only). */
+  private async pushOfferClosed(
+    courierId: string,
+    offerId: string,
+    reason: OfferClosedReason,
+  ): Promise<void> {
+    await this.push.enqueue([courierId], {
+      type: OFFER_CLOSED,
+      title: '',
+      body: '',
+      silent: true,
+      data: { offerId, reason },
+    });
   }
 
   /**
@@ -371,6 +420,7 @@ export class DispatchService {
         offerId: o.id,
         reason: 'EXPIRED' satisfies OfferClosedReason,
       });
+      await this.pushOfferClosed(o.courierId, o.id, 'EXPIRED');
     }
     return n;
   }
@@ -422,8 +472,10 @@ export class DispatchService {
       where: { id: { in: open.map((o) => o.id) }, status: 'OFFERED' },
       data: { status: 'CANCELLED' },
     });
-    for (const o of open)
+    for (const o of open) {
       this.realtime.toUser(o.courierId, 'offer:closed', { offerId: o.id, reason });
+      await this.pushOfferClosed(o.courierId, o.id, reason);
+    }
   }
 
   /** Kurir yang dilepas admin dari pekerjaan ini (jejak `COURIER_UNASSIGNED:<courierId>`). */

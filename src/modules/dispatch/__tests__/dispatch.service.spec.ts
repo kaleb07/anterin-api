@@ -8,6 +8,8 @@ import type { OrdersService } from '@/modules/orders/orders.service';
 import type { ParcelsQueryService } from '@/modules/parcels/parcels-query.service';
 import type { ParcelsService } from '@/modules/parcels/parcels.service';
 import type { SettingsService } from '@/modules/settings/settings.service';
+import type { PushConfig } from '@/config/push.config';
+import type { PushService } from '@/modules/push/push.service';
 import type { ShopsService } from '@/modules/shops/shops.service';
 import type { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
 import {
@@ -101,6 +103,7 @@ function setup(online = true) {
     }),
   };
   const realtime = { toUser: jest.fn() };
+  const push = { enqueue: jest.fn().mockResolvedValue(undefined) };
   const svc = new DispatchService(
     prisma as unknown as PrismaService,
     presence as unknown as CourierPresenceService,
@@ -112,6 +115,8 @@ function setup(online = true) {
     parcelsQuery as unknown as ParcelsQueryService,
     shops as unknown as ShopsService,
     {} as SettingsService,
+    push as unknown as PushService,
+    { offerMaxRecipients: 20 } as unknown as PushConfig,
     { add: jest.fn() } as unknown as Queue<DispatchJobData>,
   );
   return {
@@ -120,6 +125,7 @@ function setup(online = true) {
     orders,
     ordersQuery,
     realtime,
+    push,
     queue: (svc as unknown as { queue: { add: jest.Mock } }).queue,
   };
 }

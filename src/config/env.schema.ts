@@ -131,6 +131,15 @@ export const envSchema = z
     MAIL_DEV_ALLOWLIST: csv.pipe(
       z.array(z.email({ error: 'MAIL_DEV_ALLOWLIST berisi email tidak valid' })),
     ),
+
+    // Firebase Cloud Messaging – push notification (Fase 9b). Service account HANYA di backend.
+    FIREBASE_PROJECT_ID: optionalString,
+    /** Service account JSON (base64). Kosong = push no-op (dev/test) tanpa crash. */
+    FIREBASE_SERVICE_ACCOUNT_BASE64: optionalString,
+    /** Matikan push global walau kredensial ada (mis. insiden). */
+    PUSH_ENABLED: bool.default(true),
+    /** Batas penerima satu gelombang tawaran rebutan (kurir terdekat, wilayah utama diprioritaskan). */
+    OFFER_MAX_RECIPIENTS: z.coerce.number().int().min(1).max(200).default(20),
   })
   .superRefine((env, ctx) => {
     // Database SELALU Neon (dev: branch `dev`, test: branch `ci-*`) — tidak ada Postgres lokal.
@@ -191,6 +200,22 @@ export const envSchema = z
         path: ['BREVO_WEBHOOK_SECRET'],
         message: 'wajib diisi saat Brevo aktif',
       });
+    }
+
+    // Firebase (push) opsional di semua environment, tapi kedua nilai harus lengkap atau kosong.
+    {
+      const fb = ['FIREBASE_PROJECT_ID', 'FIREBASE_SERVICE_ACCOUNT_BASE64'] as const;
+      if (fb.some((k) => env[k] !== undefined)) {
+        for (const k of fb) {
+          if (env[k] === undefined) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [k],
+              message: 'kredensial Firebase harus lengkap atau kosong semua',
+            });
+          }
+        }
+      }
     }
 
     // Folder Cloudinary mengikuti environment.

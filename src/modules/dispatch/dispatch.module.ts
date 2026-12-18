@@ -4,6 +4,7 @@ import { QueueName } from '@/infrastructure/queue/queue.constants';
 import { CouriersModule } from '@/modules/couriers/couriers.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
 import { ParcelsModule } from '@/modules/parcels/parcels.module';
+import { PushModule } from '@/modules/push/push.module';
 import { ShopsModule } from '@/modules/shops/shops.module';
 import { TrackingModule } from '@/modules/tracking/tracking.module';
 import { CourierOffersController } from './dispatch.controller';
@@ -17,6 +18,7 @@ import { DispatchService } from './dispatch.service';
     CouriersModule,
     OrdersModule,
     ParcelsModule,
+    PushModule,
     ShopsModule,
   ],
   controllers: [CourierOffersController],

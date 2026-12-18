@@ -71,6 +71,8 @@ model User {
   dispatchOffers     DispatchOffer[]        @relation("CourierOffers")
   areaWaitlist       AreaWaitlistEntry?
   onlineSessions     CourierOnlineSession[]
+  pushDevices        PushDevice[]
+  notificationPref   NotificationPreference?
 
   @@index([role, status])
   @@map("users")
@@ -1551,6 +1553,50 @@ model Notification {
   @@index([userId, createdAt])
   @@index([userId, readAt])
   @@map("notifications")
+}
+
+enum PushPlatform {
+  WEB
+  ANDROID
+  IOS
+}
+
+/// Perangkat penerima Web Push / FCM (Fase 9b). Token FCM unik lintas user (token yang sama
+/// pindah ke user yang login); dicabut (`revokedAt`) saat logout, token tidak valid, atau akun
+/// dihapus. Token TIDAK pernah di-log utuh.
+model PushDevice {
+  id         String       @id @default(cuid())
+  userId     String       @map("user_id")
+  token      String       @unique
+  platform   PushPlatform @default(WEB)
+  /// User-agent (dipotong) untuk daftar perangkat.
+  userAgent  String?      @map("user_agent")
+  lastSeenAt DateTime     @default(now()) @map("last_seen_at")
+  revokedAt  DateTime?    @map("revoked_at")
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@map("push_devices")
+}
+
+/// Preferensi notifikasi push per user (Fase 9b). Event kritis (tawaran order, pesanan baru)
+/// tetap dikirim walau kategorinya dimatikan. Jam sunyi (menit 0–1439 WIB) menahan tipe non-kritis.
+model NotificationPreference {
+  userId      String   @id @map("user_id")
+  orderOffers Boolean  @default(true) @map("order_offers")
+  orderStatus Boolean  @default(true) @map("order_status")
+  wallet      Boolean  @default(true)
+  reports     Boolean  @default(true)
+  /// Menit 0–1439 WIB; null = tanpa jam sunyi. start == end diabaikan.
+  quietStart  Int?     @map("quiet_start")
+  quietEnd    Int?     @map("quiet_end")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
 }
 
 // ───────────────────────────── Template email & halaman (Fase 10) ─────────────────────────────

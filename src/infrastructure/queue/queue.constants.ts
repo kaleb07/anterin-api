@@ -21,6 +21,8 @@ export const QueueName = {
   DISPATCH: 'dispatch',
   /** Pembersihan jejak perjalanan. */
   TRACKING: 'tracking',
+  /** Pengiriman push notification (FCM) — Fase 9b. */
+  PUSH: 'push',
 } as const;
 
 /** Prioritas BullMQ: angka kecil = lebih dulu. */

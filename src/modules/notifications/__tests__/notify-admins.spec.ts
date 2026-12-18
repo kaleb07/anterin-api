@@ -1,3 +1,4 @@
+import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { MailService } from '@/infrastructure/mail/mail.service';
 import type { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { RealtimeService } from '@/infrastructure/realtime/realtime.service';
@@ -17,13 +18,15 @@ function setup(admins: Array<{ id: string }>, failCreate = false) {
         }),
   );
   const toUser = jest.fn();
+  const emit = jest.fn();
   const svc = new NotificationsService(
     { user: { findMany }, notification: { create } } as unknown as PrismaService,
     { toUser } as unknown as RealtimeService,
     {} as MailService,
     {} as UsersService,
+    { emit } as unknown as EventEmitter2,
   );
-  return { svc, findMany, create, toUser };
+  return { svc, findMany, create, toUser, emit };
 }
 
 const input = {

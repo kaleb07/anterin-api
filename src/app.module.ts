@@ -18,11 +18,13 @@ import {
   cloudinaryConfig,
   buildLoggerParams,
   mapsConfig,
+  pushConfig,
   validateRawEnv,
 } from '@/config';
 import { PrismaModule } from '@/infrastructure/prisma/prisma.module';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
 import { CloudinaryModule } from '@/infrastructure/cloudinary/cloudinary.module';
+import { FirebaseModule } from '@/infrastructure/firebase/firebase.module';
 import { MailModule } from '@/infrastructure/mail/mail.module';
 import { MapsModule } from '@/infrastructure/maps/maps.module';
 import { QueueModule } from '@/infrastructure/queue/queue.module';
@@ -40,6 +42,7 @@ import { CourierJobsModule } from '@/modules/courier-jobs/courier-jobs.module';
 import { DispatchModule } from '@/modules/dispatch/dispatch.module';
 import { JobNotificationsModule } from '@/modules/notifications/job-notifications.module';
 import { NotificationsModule } from '@/modules/notifications/notifications.module';
+import { PushModule } from '@/modules/push/push.module';
 import { ReportsModule } from '@/modules/reports/reports.module';
 import { ReviewsModule } from '@/modules/reviews/reviews.module';
 import { OrdersModule } from '@/modules/orders/orders.module';
@@ -70,7 +73,7 @@ import { BackgroundTasksDrain } from '@/common/background/background-tasks';
       // Di test, env disuntik oleh setup test — jangan baca .env developer.
       ignoreEnvFile: process.env.NODE_ENV === 'test',
       validate: validateRawEnv,
-      load: [appConfig, authConfig, mapsConfig, cloudinaryConfig, brevoConfig],
+      load: [appConfig, authConfig, mapsConfig, cloudinaryConfig, brevoConfig, pushConfig],
     }),
     LoggerModule.forRootAsync({
       inject: [appConfig.KEY],
@@ -90,6 +93,7 @@ import { BackgroundTasksDrain } from '@/common/background/background-tasks';
     }),
     QueueModule,
     MailModule,
+    FirebaseModule,
     CloudinaryModule,
     MapsModule,
     SettingsModule,
@@ -119,6 +123,7 @@ import { BackgroundTasksDrain } from '@/common/background/background-tasks';
     CourierJobsModule,
     NotificationsModule,
     JobNotificationsModule,
+    PushModule,
     ChatModule,
     ReviewsModule,
     ReportsModule,

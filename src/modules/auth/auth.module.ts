@@ -4,6 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { ACCESS_TOKEN_VERIFIER } from '@/common/guards/access-token-verifier';
 import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
 import { RolesGuard } from '@/common/guards/roles.guard';
+import { PushModule } from '@/modules/push/push.module';
 import { UsersModule } from '@/modules/users/users.module';
 import { AccountController } from './account.controller';
 import { AccountService } from './account.service';
@@ -18,7 +19,7 @@ import { TokenService } from './token.service';
 
 @Module({
   // Secret & opsi diberikan per panggilan sign/verify (dari authConfig).
-  imports: [JwtModule.register({}), UsersModule],
+  imports: [JwtModule.register({}), UsersModule, PushModule],
   controllers: [AuthController, AccountController],
   providers: [
     AuthService,

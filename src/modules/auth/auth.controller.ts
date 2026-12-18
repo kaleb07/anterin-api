@@ -24,6 +24,7 @@ import { CurrentUser, Public } from '@/common/decorators';
 import { TrustedOriginGuard } from '@/common/guards/trusted-origin.guard';
 import type { AuthUser } from '@/common/types/auth-user';
 import { authConfig, type AuthConfig } from '@/config/auth.config';
+import { PushDevicesService } from '@/modules/push/push-devices.service';
 import { AuthService } from './auth.service';
 import {
   ForgotPasswordDto,
@@ -49,6 +50,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     @Inject(authConfig.KEY) private readonly cfg: AuthConfig,
+    private readonly pushDevices: PushDevicesService,
   ) {}
 
   @Public()
@@ -147,8 +149,10 @@ export class AuthController {
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Keluar dari semua perangkat lain (12) — perangkat ini tetap masuk' })
   @ApiNoContentResponse()
-  logoutAll(@CurrentUser() user: AuthUser): Promise<void> {
-    return this.auth.logoutOthers(user);
+  async logoutAll(@CurrentUser() user: AuthUser): Promise<void> {
+    await this.auth.logoutOthers(user);
+    // Cabut semua perangkat push; perangkat ini mendaftarkan tokennya lagi saat app dibuka.
+    await this.pushDevices.revokeAllForUser(user.id);
   }
 
   @Public()

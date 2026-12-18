@@ -98,6 +98,17 @@ services:
       - key: BREVO_SENDER_NAME
         value: Antarin
 
+      # Firebase Cloud Messaging – push notification (Fase 9b). Service account hanya di backend.
+      # Isi keduanya, atau biarkan kosong (push no-op, aplikasi tetap jalan).
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_BASE64
+        sync: false
+      - key: PUSH_ENABLED
+        value: true
+      - key: OFFER_MAX_RECIPIENTS
+        value: 20
+
   # Redis untuk antrean BullMQ, cache, rate limit & adapter Socket.IO. `noeviction` wajib untuk
   # BullMQ.
   # Free: 25 MB, 50 koneksi, TANPA persistensi — job tertunda hilang bila Redis restart, tetapi tiap

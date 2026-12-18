@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { PUSH_REQUEST_EVENT, type PushRequestEvent } from '@/common/events/push-events';
 import { type Paginated, paginate } from '@/common/dto/pagination.dto';
 import type { EmailTemplateKey } from '@/infrastructure/mail/default-templates';
 import { MailService } from '@/infrastructure/mail/mail.service';
@@ -42,6 +44,7 @@ export class NotificationsService {
     private readonly realtime: RealtimeService,
     private readonly mail: MailService,
     private readonly users: UsersService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async notify(
@@ -60,6 +63,15 @@ export class NotificationsService {
       },
     });
     this.realtime.toUser(userId, 'notification', toResponse(n));
+    // Pelengkap push (FCM): modul push mendengar event ini, memetakan via push-templates, lalu
+    // mengantre. Kegagalan push tidak boleh memengaruhi notifikasi in-app (sumber kebenaran).
+    this.events.emit(PUSH_REQUEST_EVENT, {
+      userId,
+      type: n.type,
+      title: n.title,
+      body: n.body,
+      data: input.data,
+    } satisfies PushRequestEvent);
     if (email) {
       const user = await this.users.findById(userId);
       if (user && user.status !== 'DELETED') {
