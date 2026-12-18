@@ -16,6 +16,11 @@ export interface PushPayload {
   /** Deep link relatif FE PWA, mis. /pesanan/<id>. */
   url?: string;
   data?: Record<string, string>;
+  /**
+   * Variabel tambahan untuk template teks push (A10) – TIDAK ikut dikirim ke perangkat.
+   * `title`, `body` & isi `data` selalu tersedia sebagai variabel.
+   */
+  vars?: Record<string, string>;
   /** Tawaran order: TTL pendek + urgency tinggi. */
   ttlSeconds?: number;
   urgent?: boolean;
@@ -25,6 +30,12 @@ export interface PushPayload {
 export interface PushJobData {
   userIds: string[];
   payload: PushPayload;
+}
+
+/** Sumber template teks push (versi aktif) – disediakan TemplatesService (A10, jenis PUSH). */
+export const PUSH_TEMPLATE_SOURCE = Symbol('PUSH_TEMPLATE_SOURCE');
+export interface PushTemplateSource {
+  resolvePush(type: string): Promise<{ title: string; body: string } | null>;
 }
 
 export const MAX_DEVICES_PER_USER = 5;

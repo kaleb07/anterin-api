@@ -1604,9 +1604,12 @@ model NotificationPreference {
 enum TemplateKind {
   EMAIL
   PAGE
+  /// Teks push notification (judul = subject, isi = html berisi teks biasa). Key = "push.<type>".
+  PUSH
 }
 
-/// A10: template email (key = kunci di kode, mis. "auth.verify_email") & halaman legal (key = slug).
+/// A10: template email (key = kunci di kode, mis. "auth.verify_email"), halaman legal (key = slug)
+/// & teks push notification (key = "push.<type notifikasi>").
 model Template {
   id            String       @id @default(cuid())
   kind          TemplateKind

@@ -267,6 +267,11 @@ export class DispatchService {
         )}. Buka aplikasi untuk menerima.`,
         url: deepLink(OFFER_NEW, { id: job.id, type: job.type }),
         data: { jobType: job.type, id: job.id, code: job.code },
+        // Variabel template teks push A10 (tidak ikut dikirim ke perangkat).
+        vars: {
+          layanan: job.service === 'food' ? 'Pesanan makanan' : 'Kiriman',
+          pendapatan: rupiah(job.courierEarning),
+        },
         urgent: true,
         ttlSeconds: OFFER_PUSH_TTL_SEC,
       },

@@ -38,7 +38,7 @@ import { TemplatesService } from './templates.service';
 const MAX_HTML = 200_000;
 
 export class TemplatesQueryDto {
-  @ApiPropertyOptional({ enum: TemplateKind, description: 'Semua / Email / Halaman legal' })
+  @ApiPropertyOptional({ enum: TemplateKind, description: 'Semua / Email / Halaman legal / Push' })
   @IsOptional()
   @IsIn(Object.values(TemplateKind))
   kind?: TemplateKind;

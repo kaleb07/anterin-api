@@ -1,5 +1,5 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import type { MulticastMessage } from 'firebase-admin/messaging';
 import type { Redis } from 'ioredis';
@@ -8,7 +8,16 @@ import { FirebaseService } from '@/infrastructure/firebase/firebase.service';
 import { REDIS_CLIENT } from '@/infrastructure/redis/redis.constants';
 import { JobPriority, QueueName } from '@/infrastructure/queue/queue.constants';
 import { PushDevicesService } from './push-devices.service';
-import { DEDUPE_TTL_SEC, PUSH_JOB, type PushJobData, type PushPayload } from './push.types';
+import { renderText } from '@/common/utils/template';
+import { PUSH_BODY_MAX, PUSH_TITLE_MAX } from './push-template-catalog';
+import {
+  DEDUPE_TTL_SEC,
+  PUSH_JOB,
+  PUSH_TEMPLATE_SOURCE,
+  type PushJobData,
+  type PushPayload,
+  type PushTemplateSource,
+} from './push.types';
 
 /** Token yang membuat FCM menolak kiriman secara permanen → perangkatnya dicabut. */
 const DEAD_TOKEN_CODES = new Set([
@@ -33,7 +42,34 @@ export class PushService {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly firebase: FirebaseService,
     private readonly devices: PushDevicesService,
+    @Optional()
+    @Inject(PUSH_TEMPLATE_SOURCE)
+    private readonly templates: PushTemplateSource | null = null,
   ) {}
+
+  /**
+   * Terapkan template teks push aktif (A10) untuk type ini. Variabel: `title`/`body` (teks bawaan
+   * sistem), isi `data` & `vars`. Hasil kosong / template tak ada / galat → teks bawaan.
+   */
+  async applyTemplate(payload: PushPayload): Promise<PushPayload> {
+    if (payload.silent || !this.templates) return payload;
+    let tpl: { title: string; body: string } | null = null;
+    try {
+      tpl = await this.templates.resolvePush(payload.type);
+    } catch (err) {
+      this.logger.warn(`Template push ${payload.type} gagal dibaca: ${String(err)}`);
+    }
+    if (!tpl) return payload;
+    const vars = {
+      ...(payload.data ?? {}),
+      ...(payload.vars ?? {}),
+      title: payload.title,
+      body: payload.body,
+    };
+    const title = renderText(tpl.title, vars).trim().slice(0, PUSH_TITLE_MAX);
+    const body = renderText(tpl.body, vars).trim().slice(0, PUSH_BODY_MAX);
+    return { ...payload, title: title || payload.title, body: body || payload.body };
+  }
 
   /**
    * Antrekan push ke sejumlah user. `dedupeKey` (opsional) menahan push tipe sama untuk rujukan
@@ -87,6 +123,7 @@ export class PushService {
       return { sent: 0, failed: 0, revoked: 0 };
     }
 
+    const message = this.buildMessage(await this.applyTemplate(data.payload));
     let sent = 0;
     let failed = 0;
     const dead: string[] = [];
@@ -94,7 +131,7 @@ export class PushService {
       const chunk = tokens.slice(i, i + FCM_CHUNK);
       const res = await messaging.sendEachForMulticast({
         tokens: chunk,
-        ...this.buildMessage(data.payload),
+        ...message,
       });
       sent += res.successCount;
       failed += res.failureCount;

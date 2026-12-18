@@ -13,6 +13,14 @@ import { PrismaService } from '@/infrastructure/prisma/prisma.service';
 import type { Template, TemplateVersion } from '@/infrastructure/prisma/generated/client';
 import type { TemplateKind } from '@/infrastructure/prisma/generated/enums';
 import { AuditService } from '@/modules/audit/audit.service';
+import {
+  DEFAULT_PUSH_BODY,
+  DEFAULT_PUSH_TITLE,
+  PUSH_TEMPLATE_CATALOG,
+  PUSH_TEMPLATE_PREFIX,
+  pushTemplateKey,
+} from '@/modules/push/push-template-catalog';
+import type { PushTemplateSource } from '@/modules/push/push.types';
 import { UsersService } from '@/modules/users/users.service';
 import { sampleFor, sanitizeTemplateHtml, unknownVariables } from './template-sanitizer';
 
@@ -96,6 +104,9 @@ const DEFAULT_PAGES: { key: string; title: string; description: string; html: st
 ];
 
 const CACHE_MS = 60_000;
+/** Panjang teks template push (sebelum render; variabel ikut dihitung). */
+const PUSH_TEMPLATE_TITLE_MAX = 150;
+const PUSH_TEMPLATE_BODY_MAX = 500;
 
 export interface TemplateSummary {
   id: string;
@@ -111,12 +122,13 @@ export interface TemplateSummary {
 }
 
 /**
- * Template email & halaman legal (A10): setiap simpan = draf, "Terbitkan" = versi aktif; versi lama
- * tetap bisa dilihat & diterbitkan ulang. HTML disanitasi (allowlist) sebelum disimpan, nilai
- * variabel selalu di-escape saat render. Template email bawaan disalin ke DB saat boot.
+ * Template email, halaman legal & teks push (A10): setiap simpan = draf, "Terbitkan" = versi aktif;
+ * versi lama tetap bisa dilihat & diterbitkan ulang. HTML disanitasi (allowlist) sebelum disimpan,
+ * nilai variabel selalu di-escape saat render. Template push = teks biasa (judul di `subject`, isi
+ * di `html`). Template email & push bawaan disalin ke DB saat boot.
  */
 @Injectable()
-export class TemplatesService implements OnModuleInit, EmailTemplateSource {
+export class TemplatesService implements OnModuleInit, EmailTemplateSource, PushTemplateSource {
   private cache = new Map<
     string,
     { value: { subject: string; html: string } | null; expiresAt: number }
@@ -145,10 +157,28 @@ export class TemplatesService implements OnModuleInit, EmailTemplateSource {
         subject: null,
         variables: [] as string[],
       })),
+      ...Object.entries(PUSH_TEMPLATE_CATALOG).map(([type, m]) => ({
+        kind: 'PUSH' as const,
+        key: pushTemplateKey(type),
+        title: m.title,
+        description: m.description,
+        subject: DEFAULT_PUSH_TITLE,
+        html: DEFAULT_PUSH_BODY,
+        variables: m.variables,
+      })),
     ];
-    const existing = new Set(
-      (await this.prisma.template.findMany({ select: { key: true } })).map((t) => t.key),
-    );
+    const rows = await this.prisma.template.findMany({
+      select: { id: true, key: true, kind: true, variables: true },
+    });
+    const existing = new Set(rows.map((t) => t.key));
+    // Variabel template push mengikuti katalog di kode (variabel baru langsung bisa dipakai admin).
+    for (const r of rows) {
+      if (r.kind !== 'PUSH') continue;
+      const vars = PUSH_TEMPLATE_CATALOG[r.key.slice(PUSH_TEMPLATE_PREFIX.length)]?.variables;
+      if (vars && vars.join() !== r.variables.join()) {
+        await this.prisma.template.update({ where: { id: r.id }, data: { variables: vars } });
+      }
+    }
     for (const s of seeds.filter((x) => !existing.has(x.key))) {
       try {
         await this.prisma.template.create({
@@ -171,12 +201,25 @@ export class TemplatesService implements OnModuleInit, EmailTemplateSource {
   }
 
   /** EmailTemplateSource — versi ACTIVE untuk MailProcessor (cache 60 dtk). */
-  async resolve(key: string): Promise<{ subject: string; html: string } | null> {
+  resolve(key: string): Promise<{ subject: string; html: string } | null> {
+    return this.active(key, 'EMAIL');
+  }
+
+  /** PushTemplateSource — teks push aktif untuk type notifikasi (cache 60 dtk). */
+  async resolvePush(type: string): Promise<{ title: string; body: string } | null> {
+    const v = await this.active(pushTemplateKey(type), 'PUSH');
+    return v ? { title: v.subject, body: v.html } : null;
+  }
+
+  private async active(
+    key: string,
+    kind: TemplateKind,
+  ): Promise<{ subject: string; html: string } | null> {
     const hit = this.cache.get(key);
     if (hit && hit.expiresAt > Date.now()) return hit.value;
     const t = await this.prisma.template.findUnique({ where: { key } });
     let value: { subject: string; html: string } | null = null;
-    if (t?.kind === 'EMAIL' && t.activeVersion) {
+    if (t?.kind === kind && t.activeVersion) {
       const v = await this.version(t.id, t.activeVersion);
       value = { subject: v.subject ?? '', html: v.html };
     }
@@ -210,6 +253,7 @@ export class TemplatesService implements OnModuleInit, EmailTemplateSource {
         ALL: all.length,
         EMAIL: all.filter((t) => t.kind === 'EMAIL').length,
         PAGE: all.filter((t) => t.kind === 'PAGE').length,
+        PUSH: all.filter((t) => t.kind === 'PUSH').length,
       },
     };
   }
@@ -303,12 +347,16 @@ export class TemplatesService implements OnModuleInit, EmailTemplateSource {
     if (!t) throw new NotFoundException();
     if (t.kind === 'EMAIL' && !dto.subject)
       throw this.invalid('subject', 'Subjek email wajib diisi.');
+    if (t.kind === 'PUSH' && !dto.subject?.trim())
+      throw this.invalid('subject', 'Judul notifikasi wajib diisi.');
+    if (t.kind === 'PUSH' && dto.subject && dto.subject.length > PUSH_TEMPLATE_TITLE_MAX)
+      throw this.invalid('subject', `Judul maksimal ${PUSH_TEMPLATE_TITLE_MAX} karakter.`);
     if (dto.subject) {
       const unknown = unknownVariables(dto.subject, t.variables);
       if (unknown.length)
         throw this.invalid('subject', `Variabel tidak dikenal: ${unknown.join(', ')}`);
     }
-    const html = this.cleanHtml(dto.html, t.variables);
+    const html = this.cleanContent(t.kind, dto.html, t.variables);
     const draft = t.versions.find((v) => !v.publishedAt && v.version > (t.activeVersion ?? 0));
     const nextVersion = Math.max(0, ...t.versions.map((v) => v.version)) + 1;
     await this.prisma.$transaction(async (tx) => {
@@ -398,10 +446,15 @@ export class TemplatesService implements OnModuleInit, EmailTemplateSource {
     const t = await this.prisma.template.findUnique({ where: { id }, include: { versions: true } });
     if (!t) throw new NotFoundException();
     const content = this.contentFor(t, dto);
-    const vars = { ...sampleFor(t.variables), ...(dto.data ?? {}) };
+    const pushSample =
+      t.kind === 'PUSH'
+        ? PUSH_TEMPLATE_CATALOG[t.key.slice(PUSH_TEMPLATE_PREFIX.length)]?.sample
+        : undefined;
+    const vars = { ...sampleFor(t.variables), ...(pushSample ?? {}), ...(dto.data ?? {}) };
     return {
       subject: content.subject ? renderText(content.subject, vars) : null,
-      html: renderHtml(content.html, vars),
+      // Push = teks biasa (perangkat menampilkan apa adanya); email/halaman = HTML ter-escape.
+      html: t.kind === 'PUSH' ? renderText(content.html, vars) : renderHtml(content.html, vars),
       variables: t.variables,
       sample: vars,
     };
@@ -445,7 +498,10 @@ export class TemplatesService implements OnModuleInit, EmailTemplateSource {
     dto: { subject?: string; html?: string; version?: number },
   ): { subject: string | null; html: string } {
     if (dto.html !== undefined) {
-      return { subject: dto.subject ?? null, html: this.cleanHtml(dto.html, t.variables) };
+      return {
+        subject: dto.subject ?? null,
+        html: this.cleanContent(t.kind, dto.html, t.variables),
+      };
     }
     const v =
       dto.version !== undefined
@@ -454,6 +510,18 @@ export class TemplatesService implements OnModuleInit, EmailTemplateSource {
           t.versions.find((x) => x.version === t.activeVersion));
     if (!v) throw new NotFoundException();
     return { subject: v.subject, html: v.html };
+  }
+
+  /** Isi template: push = teks biasa (tanpa sanitasi HTML), selain itu HTML ter-sanitasi. */
+  private cleanContent(kind: TemplateKind, raw: string, allowed: readonly string[]): string {
+    if (kind !== 'PUSH') return this.cleanHtml(raw, allowed);
+    const text = raw.replace(/\r\n?/g, '\n').trim();
+    if (!text) throw this.invalid('html', 'Isi notifikasi wajib diisi.');
+    if (text.length > PUSH_TEMPLATE_BODY_MAX)
+      throw this.invalid('html', `Isi maksimal ${PUSH_TEMPLATE_BODY_MAX} karakter.`);
+    const unknown = unknownVariables(text, allowed);
+    if (unknown.length) throw this.invalid('html', `Variabel tidak dikenal: ${unknown.join(', ')}`);
+    return text;
   }
 
   private cleanHtml(raw: string, allowed: readonly string[]): string {
