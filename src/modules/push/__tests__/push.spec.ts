@@ -54,12 +54,21 @@ describe('safePushData', () => {
 });
 
 describe('deepLink', () => {
-  it('merchant vs pelanggan vs kurir', () => {
-    expect(deepLink('order.new', { id: 'o1' })).toBe('/merchant/pesanan/o1');
-    expect(deepLink('order.accepted', { id: 'o1' })).toBe('/pesanan/o1');
-    expect(deepLink('parcel.delivered', { id: 'p1' })).toBe('/kirim/p1');
-    expect(deepLink('offer.new', {})).toBe('/kurir');
-    expect(deepLink('wallet.topup_approved', {})).toBe('/saldo');
+  it('halaman perantara /buka?type=… + id rujukan aman (rute per peran dipetakan FE)', () => {
+    expect(deepLink('order.new', { id: 'o1' })).toBe('/buka?type=order.new&id=o1');
+    expect(deepLink('offer.new', { id: 'j1', type: 'FOOD' })).toBe(
+      '/buka?type=offer.new&id=j1&jobType=FOOD',
+    );
+    expect(deepLink('wallet.topup_approved', { topupId: 't1' })).toBe(
+      '/buka?type=wallet.topup_approved&topupId=t1',
+    );
+    expect(deepLink('report.resolved', { ticketId: 'k1', amount: 5000 })).toBe(
+      '/buka?type=report.resolved&ticketId=k1',
+    );
+  });
+
+  it('nilai id yang tidak aman dibuang (tidak bisa membelokkan rute)', () => {
+    expect(deepLink('order.new', { id: '../admin?x=1' })).toBe('/buka?type=order.new');
   });
 });
 
@@ -75,34 +84,36 @@ describe('inQuietHours', () => {
 });
 
 describe('PushService.buildMessage', () => {
-  it('payload lengkap: notification + data (type/url) + urgency tinggi, tautan absolut', () => {
+  it('data-only: judul/isi di data (SW FE yang menampilkan), urgency tinggi, tanpa blok notification', () => {
     const { svc } = pushService({});
     const msg = svc.buildMessage({
       type: 'order.new',
       title: 'Pesanan baru',
       body: 'ANT-1',
-      url: '/merchant/pesanan/o1',
+      url: '/buka?type=order.new&id=o1',
       data: { code: 'ANT-1', jobType: 'FOOD' },
       urgent: true,
       ttlSeconds: 300,
     });
-    expect(msg.notification).toEqual({ title: 'Pesanan baru', body: 'ANT-1' });
+    expect(msg.notification).toBeUndefined();
     expect(msg.data).toEqual({
       type: 'order.new',
       code: 'ANT-1',
       jobType: 'FOOD',
-      url: '/merchant/pesanan/o1',
+      title: 'Pesanan baru',
+      body: 'ANT-1',
+      url: '/buka?type=order.new&id=o1',
     });
     expect(msg.webpush?.headers).toMatchObject({ Urgency: 'high', TTL: '300' });
-    expect(msg.webpush?.fcmOptions?.link).toBe('https://app.test/merchant/pesanan/o1');
+    expect(msg.webpush?.fcmOptions).toBeUndefined();
     expect(msg.android?.priority).toBe('high');
   });
 
-  it('silent: tanpa notification (data-only)', () => {
+  it('silent: data.silent=1 tanpa judul/isi', () => {
     const { svc } = pushService({});
     const msg = svc.buildMessage({ type: 'offer.closed', title: '', body: '', silent: true });
     expect(msg.notification).toBeUndefined();
-    expect(msg.data).toEqual({ type: 'offer.closed' });
+    expect(msg.data).toEqual({ type: 'offer.closed', silent: '1' });
   });
 });
 
@@ -267,7 +278,11 @@ describe('PushNotificationsListener', () => {
     expect(push.enqueue).toHaveBeenCalledTimes(1);
     const [ids, payload, opts] = push.enqueue.mock.calls[0];
     expect(ids).toEqual(['m1']);
-    expect(payload).toMatchObject({ type: 'order.new', urgent: true, url: '/merchant/pesanan/o1' });
+    expect(payload).toMatchObject({
+      type: 'order.new',
+      urgent: true,
+      url: '/buka?type=order.new&id=o1&jobType=FOOD',
+    });
     expect(payload.data).toEqual({ jobType: 'FOOD', id: 'o1', code: 'ANT-1' });
     expect(opts.dedupeKey).toBe('m1:order.new:o1');
   });

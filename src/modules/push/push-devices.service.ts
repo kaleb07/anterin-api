@@ -69,6 +69,14 @@ export class PushDevicesService {
     });
   }
 
+  /** Cabut perangkat milik user berdasarkan id (daftar perangkat hanya memuat token tersamar). */
+  async removeById(userId: string, id: string, now: Date = new Date()): Promise<void> {
+    await this.prisma.pushDevice.updateMany({
+      where: { id, userId, revokedAt: null },
+      data: { revokedAt: now },
+    });
+  }
+
   /** Cabut semua perangkat user (keluar dari semua perangkat). */
   async revokeAllForUser(userId: string, now: Date = new Date()): Promise<void> {
     await this.prisma.pushDevice.updateMany({

@@ -106,33 +106,33 @@ export class PushService {
     return { sent, failed, revoked: dead.length };
   }
 
-  /** Bangun pesan FCM (tanpa `tokens`). Data-only bila `silent`. */
+  /**
+   * Bangun pesan FCM (tanpa `tokens`). Selalu **data-only**: judul & isi ada di `data.title` /
+   * `data.body` sehingga service worker FE yang menampilkan notifikasi (tag anti-dobel,
+   * `requireInteraction` untuk tawaran, getar, dan tanpa notifikasi sistem saat tab aktif) – blok
+   * `notification` FCM akan ditampilkan otomatis oleh browser/SDK dan menyebabkan dobel.
+   * `silent` → `data.silent = '1'` (SW tidak menampilkan apa pun, mis. menutup kartu tawaran).
+   */
   buildMessage(payload: PushPayload): Omit<MulticastMessage, 'tokens'> {
     const data: Record<string, string> = { type: payload.type, ...(payload.data ?? {}) };
+    if (payload.silent) data.silent = '1';
+    else {
+      data.title = payload.title;
+      data.body = payload.body;
+    }
     if (payload.url) data.url = payload.url;
-    const urgency = payload.urgent ? 'high' : 'normal';
-    const msg: Omit<MulticastMessage, 'tokens'> = {
+    return {
       data,
       webpush: {
         headers: {
-          Urgency: urgency,
+          Urgency: payload.urgent ? 'high' : 'normal',
           ...(payload.ttlSeconds !== undefined && { TTL: String(payload.ttlSeconds) }),
         },
-        ...(payload.url && { fcmOptions: { link: this.absoluteUrl(payload.url) } }),
       },
       android: {
         priority: payload.urgent ? 'high' : 'normal',
         ...(payload.ttlSeconds !== undefined && { ttl: payload.ttlSeconds * 1000 }),
       },
     };
-    if (!payload.silent) {
-      msg.notification = { title: payload.title, body: payload.body };
-    }
-    return msg;
-  }
-
-  private absoluteUrl(path: string): string {
-    if (/^https?:\/\//.test(path)) return path;
-    return `${this.app.webUrl.replace(/\/$/, '')}${path.startsWith('/') ? '' : '/'}${path}`;
   }
 }

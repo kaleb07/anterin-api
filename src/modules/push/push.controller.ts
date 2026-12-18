@@ -52,6 +52,16 @@ export class PushController {
     });
   }
 
+  @Delete('id/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Cabut perangkat lain dari daftar (pakai id dari GET). Idempoten.',
+  })
+  @ApiNoContentResponse()
+  async removeById(@CurrentUser() u: AuthUser, @Param('id') id: string): Promise<void> {
+    await this.devices.removeById(u.id, id);
+  }
+
   @Delete(':token')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Cabut token perangkat ini (saat keluar). Idempoten.' })

@@ -99,23 +99,18 @@ export function safePushData(data: Record<string, unknown> | undefined): Record<
   return out;
 }
 
-/** Deep link relatif FE PWA dari type + data. FE service worker bisa memperhalus lewat `data`. */
-export function deepLink(
-  type: string,
-  data: Record<string, unknown> | undefined,
-): string | undefined {
-  const id = typeof data?.id === 'string' ? data.id : undefined;
-  if (type === OFFER_NEW) return '/kurir';
-  if (type === 'order.new' || type === 'order.cancelled_by_customer' || type === 'order.settled') {
-    return id ? `/merchant/pesanan/${id}` : '/merchant/pesanan';
+/**
+ * Deep link relatif FE PWA: halaman perantara `/buka` yang memetakan type → rute sesuai PERAN
+ * yang sedang login (rute merchant `/m/*`, kurir `/k/*`, pelanggan berbeda untuk type yang
+ * sama, mis. `wallet.*`), dan menyimpan tujuan bila belum login. Hanya id rujukan (aman).
+ */
+export function deepLink(type: string, data: Record<string, unknown> | undefined): string {
+  const q = new URLSearchParams({ type });
+  for (const k of ['id', 'type', 'topupId', 'withdrawalId', 'ticketId'] as const) {
+    const v = data?.[k];
+    if (typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v)) {
+      q.set(k === 'type' ? 'jobType' : k, v);
+    }
   }
-  if (type.startsWith('order.') || type === 'job.reassigned') {
-    return id ? `/pesanan/${id}` : '/pesanan';
-  }
-  if (type.startsWith('parcel.')) return id ? `/kirim/${id}` : '/kirim';
-  if (type.startsWith('wallet.')) return '/saldo';
-  if (type.startsWith('report.')) return '/bantuan';
-  if (type.startsWith('partner.')) return '/mitra/pendaftaran';
-  if (type.startsWith('area.')) return '/';
-  return undefined;
+  return `/buka?${q.toString()}`;
 }

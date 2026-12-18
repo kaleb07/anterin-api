@@ -25,7 +25,7 @@ import { ParcelsService } from '@/modules/parcels/parcels.service';
 import { SettingsService } from '@/modules/settings/settings.service';
 import { ShopsService } from '@/modules/shops/shops.service';
 import { CourierPresenceService } from '@/modules/tracking/courier-presence.service';
-import { OFFER_CLOSED, OFFER_NEW } from '@/modules/push/push-templates';
+import { OFFER_CLOSED, OFFER_NEW, deepLink } from '@/modules/push/push-templates';
 import { PushService } from '@/modules/push/push.service';
 import { OFFER_PUSH_TTL_SEC } from '@/modules/push/push.types';
 import { RealtimeService } from '@/infrastructure/realtime/realtime.service';
@@ -180,7 +180,7 @@ export class DispatchService {
     const timeoutMs = (await this.settings.get('operations.timeouts')).offerTimeoutSec * 1000;
     const open = await this.prisma.dispatchOffer.findMany({
       where: { jobType: type, jobId: id, status: 'OFFERED' },
-      select: { id: true, courierId: true, expiresAt: true },
+      select: { id: true, courierId: true, expiresAt: true, jobType: true, jobId: true },
     });
     if (open.some((o) => o.expiresAt > now)) return []; // gelombang masih berjalan
     if (open.length) await this.expireOffers(open, now);
@@ -265,7 +265,7 @@ export class DispatchService {
         body: `${job.service === 'food' ? 'Pesanan makanan' : 'Kiriman'} ${job.code} • ${rupiah(
           job.courierEarning,
         )}. Buka aplikasi untuk menerima.`,
-        url: '/kurir',
+        url: deepLink(OFFER_NEW, { id: job.id, type: job.type }),
         data: { jobType: job.type, id: job.id, code: job.code },
         urgent: true,
         ttlSeconds: OFFER_PUSH_TTL_SEC,
@@ -276,16 +276,16 @@ export class DispatchService {
 
   /** Push senyap agar kartu tawaran hilang di perangkat kurir yang kalah/kedaluwarsa (data-only). */
   private async pushOfferClosed(
-    courierId: string,
-    offerId: string,
+    o: Pick<DispatchOffer, 'id' | 'courierId' | 'jobType' | 'jobId'>,
     reason: OfferClosedReason,
   ): Promise<void> {
-    await this.push.enqueue([courierId], {
+    // jobType + id = pasangan yang sama dengan push `offer.new` → SW menutup notifikasinya (tag).
+    await this.push.enqueue([o.courierId], {
       type: OFFER_CLOSED,
       title: '',
       body: '',
       silent: true,
-      data: { offerId, reason },
+      data: { offerId: o.id, reason, jobType: o.jobType, id: o.jobId },
     });
   }
 
@@ -405,7 +405,7 @@ export class DispatchService {
 
   /** Tandai EXPIRED (yang masih OFFERED & lewat waktu) + beri tahu kurirnya. */
   private async expireOffers(
-    offers: Pick<DispatchOffer, 'id' | 'courierId'>[],
+    offers: Pick<DispatchOffer, 'id' | 'courierId' | 'jobType' | 'jobId'>[],
     now: Date,
   ): Promise<number> {
     let n = 0;
@@ -420,7 +420,7 @@ export class DispatchService {
         offerId: o.id,
         reason: 'EXPIRED' satisfies OfferClosedReason,
       });
-      await this.pushOfferClosed(o.courierId, o.id, 'EXPIRED');
+      await this.pushOfferClosed(o, 'EXPIRED');
     }
     return n;
   }
@@ -465,7 +465,7 @@ export class DispatchService {
   ): Promise<void> {
     const open = await this.prisma.dispatchOffer.findMany({
       where: { ...where, status: 'OFFERED' },
-      select: { id: true, courierId: true },
+      select: { id: true, courierId: true, jobType: true, jobId: true },
     });
     if (!open.length) return;
     await this.prisma.dispatchOffer.updateMany({
@@ -474,7 +474,7 @@ export class DispatchService {
     });
     for (const o of open) {
       this.realtime.toUser(o.courierId, 'offer:closed', { offerId: o.id, reason });
-      await this.pushOfferClosed(o.courierId, o.id, reason);
+      await this.pushOfferClosed(o, reason);
     }
   }
 
